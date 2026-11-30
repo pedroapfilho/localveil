@@ -110,6 +110,14 @@ Real, checked against the code, and waiting for a decision or their own plan:
 - **No error boundary or unload guard** in the web app; every progress tick re-renders every row;
   `aria-live` wraps the whole job list; several pt and es plurals are wrong for a count of one.
 - **No LICENSE or SECURITY.md** in a public repo.
+- **Text drawn only by an annotation's appearance** (a button's caption, a stamp) is painted into
+  the page image but never read, so it stays visible. Sending such pages to the recogniser would
+  fix it, at the cost of the annotation tests needing Tesseract data in CI.
+- **Upside-down text on an upright page** is read from its own top, so a name split across two
+  such lines in page order is not found. Text turned more than forty degrees from its neighbours
+  is read as a group of its own.
+- **Two IBANs with nothing between them**, a card with a word glued on, and lowercase IBANs are
+  not found.
 - **A copied page keeps every resource it names**, drawn or not. A form or image listed in the
   page's resources that its content never paints still travels with a copied page. Dropping those
   means reading the content stream for the names it uses.

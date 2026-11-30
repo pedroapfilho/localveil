@@ -803,6 +803,20 @@ describe("a typed page that also paints a picture", () => {
     expect(detections.map((detection) => detection.preview)).toContain("Ana Lima");
   });
 
+  it("does not let what the recogniser reads define a term that cancels its own text", async () => {
+    state.pages = [
+      {
+        images: [[1600, 500]],
+        layer: "Fatura para ana@example.com em Recife com telefone e conta e data e mais palavras",
+        scanned: ["List", "entry", '("ana@example.com")'],
+      },
+    ];
+
+    const { detections } = await analyse(naming("ana@example.com"));
+
+    expect(detections.some((detection) => detection.id.startsWith("0:"))).toBe(true);
+  });
+
   it("keeps each place a name sits in its text a decision of its own", async () => {
     state.pages = [
       {

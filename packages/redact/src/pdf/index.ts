@@ -152,7 +152,12 @@ const pageOf = (readings: Array<PageSurface>) => {
 const readingsOf = (typed: ReadonlyArray<WordInput>, scan: ReadonlyArray<PageSurface>) => {
   const layer = typed.length === 0 ? [] : [surfaceOf(typed)];
 
-  return typed.length >= MIN_LAYER_WORDS ? [...layer, ...scan] : [...scan, ...layer];
+  if (typed.length < MIN_LAYER_WORDS) {
+    return [...scan, ...layer];
+  }
+
+  // What a recogniser adds to a full text layer is read for what it holds, not to define terms.
+  return [...layer, ...scan.map((surface) => Object.assign(surface, { aside: true }))];
 };
 
 type Read = PageSurface & { marks: Array<Mark> };

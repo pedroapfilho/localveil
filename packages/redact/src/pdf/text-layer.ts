@@ -253,14 +253,28 @@ const offUpright = (heading: number) => {
   return Math.min(turn, 90 - turn);
 };
 
-/* A group's axis is the heading in it that sits squarest on the page. Level text then keeps the
-   lines it is printed on however much tilted text shares its group, and a group with nothing square
-   in it, a watermark, is read along its own slant. */
-const uprightest = (group: ReadonlyArray<LayerWord>) =>
+const NEARLY_SQUARE = 10;
+
+const squarest = (group: ReadonlyArray<LayerWord>) =>
   group.reduce(
     (best, word) => (offUpright(word.heading) < offUpright(best) ? word.heading : best),
     group[0]?.heading ?? 0,
   );
+
+/* A group's axis is the way most of its nearly square words head: the body of the page, whichever
+   way up it is, and not a stamp up its side or a slanted block that happens to outnumber it. A
+   group with nothing square in it, a watermark, is read along its own slant. */
+const axisOf = (group: ReadonlyArray<LayerWord>) => {
+  const square = group.filter((word) => offUpright(word.heading) <= NEARLY_SQUARE);
+
+  const [body = []] = [
+    ...Map.groupBy(square, (word) => ((Math.round(word.heading / 90) % 4) + 4) % 4).values(),
+  ].toSorted((left, right) => right.length - left.length);
+
+  const inOrder = body.toSorted((left, right) => left.heading - right.heading);
+
+  return inOrder[Math.floor(inOrder.length / 2)]?.heading ?? squarest(group);
+};
 
 /* Words are read together while each heads within forty degrees of the one before it, measured
    neighbour to neighbour so no fixed line can fall between two words of one name. Only text turned
@@ -286,7 +300,7 @@ const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<Word
 
   return groups
     .toSorted((left, right) => right.length - left.length)
-    .flatMap((group) => orderedOn(group, uprightest(group), order));
+    .flatMap((group) => orderedOn(group, axisOf(group), order));
 };
 
 export { inFrameOrder, textLayerWords };

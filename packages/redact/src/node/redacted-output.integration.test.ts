@@ -581,6 +581,66 @@ describe("a redacted PDF, read back from its own bytes", () => {
     expect(await textOf(bytes, 1)).not.toContain("Maria");
   });
 
+  it.each([
+    [0, 1],
+    [1, 1],
+    [-1, -1],
+  ])(
+    "reads a body heading %i degrees on its own lines beside slanted text and a stamp up the side",
+    async (body, side) => {
+      const file = path.join(directory, `stamped-${String(body)}-${String(side)}.pdf`);
+
+      const source = await pdfOf((sheet, font) => {
+        const lines = [
+          "This agreement is made between the parties named below.",
+          "The applicant Maria Souza agrees to the conditions set out in this form.",
+          "Each party accepts the terms and will keep a signed copy.",
+          "Payment is due within thirty days and will be settled by transfer.",
+          "This form was completed and signed on the date shown above.",
+        ];
+
+        for (const [at, line] of lines.entries()) {
+          sheet.drawText(line, {
+            font,
+            rotate: degrees(body),
+            size: SIZE,
+            x: 72,
+            y: 700 - at * 16,
+          });
+        }
+
+        sheet.drawText("DRAFT COPY", {
+          font,
+          rotate: degrees(side * 30),
+          size: 24,
+          x: 150,
+          y: 300,
+        });
+        sheet.drawText("DRAFT COPY", {
+          font,
+          rotate: degrees(side * 60),
+          size: 24,
+          x: 350,
+          y: 300,
+        });
+        sheet.drawText("Submitted to the registry on file", {
+          font,
+          rotate: degrees(side * 90),
+          size: SIZE,
+          x: 40,
+          y: 400,
+        });
+      });
+
+      await writeFile(file, source);
+
+      const { bytes, redactionCount } = await redactPath(file, tagging, () => undefined);
+
+      expect(redactionCount).toBe(1);
+      expect(await textOf(bytes, 1)).not.toContain("Maria");
+    },
+  );
+
   it("reads a name in order when its words are slanted into italics", async () => {
     const { bytes, redactionCount } = await redacted(
       "slanted.pdf",
