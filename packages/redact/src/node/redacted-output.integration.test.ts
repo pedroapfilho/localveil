@@ -554,6 +554,33 @@ describe("a redacted PDF, read back from its own bytes", () => {
     },
   );
 
+  it("reads level text on its own lines when tilted text outnumbers it", async () => {
+    const { bytes, redactionCount } = await redacted(
+      "outnumbered.pdf",
+      await pdfOf((sheet, font) => {
+        sheet.drawText("Each party accepts the terms.", { font, size: SIZE, x: 72, y: 700 });
+        sheet.drawText("Applicant:", { font, size: SIZE, x: 72, y: 650 });
+        sheet.drawText("Maria", { font, size: SIZE, x: 180, y: 650 });
+        sheet.drawText("Souza", { font, size: SIZE, x: 214, y: 650 });
+        sheet.drawText("Reference: 2024-118 approved", { font, size: SIZE, x: 72, y: 636 });
+        sheet.drawText("signed", { font, size: SIZE, x: 195, y: 664 });
+
+        for (let line = 0; line < 8; line += 1) {
+          sheet.drawText("special offer ends soon for all members today only", {
+            font,
+            rotate: degrees(35),
+            size: SIZE,
+            x: 300,
+            y: 150 + line * 18,
+          });
+        }
+      }),
+    );
+
+    expect(redactionCount).toBe(1);
+    expect(await textOf(bytes, 1)).not.toContain("Maria");
+  });
+
   it("reads a name in order when its words are slanted into italics", async () => {
     const { bytes, redactionCount } = await redacted(
       "slanted.pdf",

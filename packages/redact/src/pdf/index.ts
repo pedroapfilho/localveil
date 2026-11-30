@@ -168,40 +168,60 @@ const touching = (left: ReadonlyArray<Rect>, right: ReadonlyArray<Rect>) =>
     ),
   );
 
+const valueOf = ({ text }: Read, { end, start }: Mark) =>
+  text
+    .slice(start, end)
+    .normalize("NFD")
+    .replaceAll(/[^\p{Letter}\p{Number}]/gv, "")
+    .toLowerCase();
+
+const twinsOn = (layer: Read, recognised: ReadonlyArray<Read>): Array<[Mark, Mark]> => {
+  const own = layer.marks.map((mark) => ({
+    mark,
+    rects: rectsFor(layer, [mark]),
+    value: valueOf(layer, mark),
+  }));
+
+  return recognised.flatMap((reading) =>
+    reading.marks.flatMap((mark): Array<[Mark, Mark]> => {
+      const rects = rectsFor(reading, [mark]);
+      const value = valueOf(reading, mark);
+
+      const twin = own.find(
+        (entry) =>
+          entry.mark.label === mark.label && entry.value === value && touching(entry.rects, rects),
+      );
+
+      return twin === undefined ? [] : [[mark, twin.mark]];
+    }),
+  );
+};
+
+type Page = PageSurface | { placed?: boolean; readings: Array<PageSurface> };
+
+const isPlaced = (page: Page | undefined) =>
+  page !== undefined && "placed" in page && page.placed === true;
+
 /* A recogniser reading a page that has its own text layer reads that text a second time. What it
-   found where the layer found the same kind of thing is the layer's detection again and takes its
-   decision; what it found anywhere else, in a picture, stays a decision of its own. */
-const sharedDecisions = (
-  pages: ReadonlyArray<object>,
-  units: ReadonlyArray<ReadonlyArray<Read>>,
-) => {
+   found where the layer found the same value is the layer's detection again and takes its decision,
+   at whichever score is higher. Anything else stays a decision of its own: a name in a picture, or
+   a whole name where the layer only made out part of it. */
+const sharedDecisions = (pages: ReadonlyArray<Page>, units: ReadonlyArray<ReadonlyArray<Read>>) => {
   const shared = new Map<string, string>();
+  const scores = new Map<string, number>();
 
   for (const [at, [layer, ...rest]] of units.entries()) {
-    const page = pages[at];
+    const recognised = rest.filter((entry) => !("drawn" in entry));
 
-    if (layer === undefined || page === undefined || !("placed" in page) || page.placed !== true) {
-      continue;
-    }
-
-    const own = layer.marks.map((mark) => ({ mark, rects: rectsFor(layer, [mark]) }));
-
-    for (const reading of rest.filter((entry) => !("drawn" in entry))) {
-      for (const mark of reading.marks) {
-        const rects = rectsFor(reading, [mark]);
-
-        const twin = own.find(
-          (entry) => entry.mark.label === mark.label && touching(entry.rects, rects),
-        );
-
-        if (twin !== undefined) {
-          shared.set(mark.id, twin.mark.id);
-        }
+    if (layer !== undefined && recognised.length > 0 && isPlaced(pages[at])) {
+      for (const [mark, { id }] of twinsOn(layer, recognised)) {
+        shared.set(mark.id, id);
+        scores.set(id, Math.max(scores.get(id) ?? 0, mark.score));
       }
     }
   }
 
-  return shared;
+  return { scores, shared };
 };
 
 const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
@@ -209,7 +229,7 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
     onProgress("stage.reading");
 
     const warnings = new Set<WarningKey>();
-    const pages: Array<PageSurface | { placed?: boolean; readings: Array<PageSurface> }> = [];
+    const pages: Array<Page> = [];
 
     let language: DocumentLanguage | undefined;
     let anyText = false;
@@ -423,10 +443,14 @@ const createPdfRedactor = (read: ReadText): Redactor => ({
       units: pages,
     });
 
-    const shared = sharedDecisions(pages, units);
+    const { scores, shared } = sharedDecisions(pages, units);
 
     return {
-      detections: detections.filter((detection) => !shared.has(detection.id)),
+      detections: detections.flatMap((detection) =>
+        shared.has(detection.id)
+          ? []
+          : [{ ...detection, score: Math.max(detection.score, scores.get(detection.id) ?? 0) }],
+      ),
       units: units.map((unit) =>
         unit.map((reading) => ({
           ...reading,

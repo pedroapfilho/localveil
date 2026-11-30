@@ -2,7 +2,7 @@ import type { PageSurface } from "../page/page-surface";
 import { surfaceOf } from "../page/page-surface";
 import type { Bbox, WordInput } from "../pipeline/types";
 
-type AnnotationSurface = PageSurface & { drawn: boolean };
+type AnnotationSurface = PageSurface & { aside: true; drawn: boolean };
 
 type AnnotationViewport = { convertToViewportPoint: (x: number, y: number) => Array<unknown> };
 
@@ -122,7 +122,7 @@ const annotationSurface = (
   const words = annotations.flatMap((annotation) => wordsOf(annotation, viewport));
   const drawn = annotations.some(isDrawn);
 
-  return drawn || words.length > 0 ? { ...surfaceOf(words), drawn } : undefined;
+  return drawn || words.length > 0 ? { ...surfaceOf(words), aside: true, drawn } : undefined;
 };
 
 const drawsAnnotations = (reading: PageSurface) => "drawn" in reading && reading.drawn === true;

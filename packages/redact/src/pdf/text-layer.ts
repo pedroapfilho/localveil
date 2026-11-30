@@ -247,6 +247,21 @@ const unwound = (words: ReadonlyArray<LayerWord>): Array<LayerWord> => {
   return [...sorted.slice(start), ...sorted.slice(0, start)];
 };
 
+const offUpright = (heading: number) => {
+  const turn = ((heading % 90) + 90) % 90;
+
+  return Math.min(turn, 90 - turn);
+};
+
+/* A group's axis is the heading in it that sits squarest on the page. Level text then keeps the
+   lines it is printed on however much tilted text shares its group, and a group with nothing square
+   in it, a watermark, is read along its own slant. */
+const uprightest = (group: ReadonlyArray<LayerWord>) =>
+  group.reduce(
+    (best, word) => (offUpright(word.heading) < offUpright(best) ? word.heading : best),
+    group[0]?.heading ?? 0,
+  );
+
 /* Words are read together while each heads within forty degrees of the one before it, measured
    neighbour to neighbour so no fixed line can fall between two words of one name. Only text turned
    well away from the rest, a watermark across the page or a caption up its side, is read apart,
@@ -271,7 +286,7 @@ const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<Word
 
   return groups
     .toSorted((left, right) => right.length - left.length)
-    .flatMap((group) => orderedOn(group, group[Math.floor(group.length / 2)]?.heading ?? 0, order));
+    .flatMap((group) => orderedOn(group, uprightest(group), order));
 };
 
 export { inFrameOrder, textLayerWords };

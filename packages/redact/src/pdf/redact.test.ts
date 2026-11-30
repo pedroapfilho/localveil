@@ -403,6 +403,27 @@ describe("a page that carries annotations", () => {
   });
 });
 
+describe("what a comment quotes", () => {
+  it("does not make a defined term of a value the page itself holds", async () => {
+    state.layerTransform = TYPED;
+
+    state.pages = [
+      {
+        ...page(
+          "Fatura para ana@example.com em Recife com telefone e conta e data e mais palavras",
+        ),
+        annotations: [
+          { contentsObj: { str: 'List entry ("ana@example.com")' }, rect: [0, 0, 20, 20] },
+        ],
+      },
+    ];
+
+    const { detections } = await analyse(naming("ana@example.com"));
+
+    expect(detections.some((detection) => detection.id.startsWith("0:"))).toBe(true);
+  });
+});
+
 describe("a typed page with a link on it", () => {
   const LINK = { rect: [0, 0, 20, 20], subtype: "Link", url: "https://example.com/terms" };
 
@@ -762,6 +783,24 @@ describe("a typed page that also paints a picture", () => {
 
     expect(detections).toHaveLength(2);
     expect(new Set(marked)).toEqual(new Set(detections.map((detection) => detection.id)));
+  });
+
+  it("keeps a whole name the recogniser read a decision of its own where the text only has part", async () => {
+    const layer =
+      "Fatura para Ana em Recife com telefone e endereco e conta e data e mais palavras";
+
+    state.pages = [
+      {
+        images: [[1600, 500]],
+        layer,
+        layout: layer.split(" ").map((_word, at): [number, number] => [at * 20, 190]),
+        scanned: ["Fatura", "para", "Ana", "Lima"],
+      },
+    ];
+
+    const { detections } = await analyse(naming("Ana Lima", "Ana"));
+
+    expect(detections.map((detection) => detection.preview)).toContain("Ana Lima");
   });
 
   it("keeps each place a name sits in its text a decision of its own", async () => {

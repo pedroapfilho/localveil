@@ -10,7 +10,9 @@ import type { AnalysedReading, Decisions, DetectedText, Detection, Mark } from "
    detections say where in the document they sit. */
 type UnitKind = "file" | "pages";
 
-type Reading = { text: string };
+/* A reading that is `aside` is said about the page, not in it: a comment, a field, a link. It is
+   read for what it holds but does not get to define the document's terms. */
+type Reading = { aside?: boolean; text: string };
 
 /* A scan holds every OCR pass over one surface. A value on it is one decision whichever pass saw it
    and wherever it sat there, or dismissing it would still paint it from another pass. Typed text is
@@ -134,7 +136,13 @@ const analyseUnits = async <R extends Reading>({ detect, kind, units }: UnitAnal
 
   const everything = surfaces.flatMap(({ found }) => found);
   const tokens = tokensFromSpans(everything);
-  const terms = definedTerms(everything);
+
+  const terms = definedTerms(
+    surfaces.flatMap(({ found, readings }) =>
+      found.filter((_text, at) => readings[at]?.aside !== true),
+    ),
+  );
+
   const detections: Array<Detection> = [];
 
   const analysed = surfaces.map(({ found, identify, readings }, at) => {
