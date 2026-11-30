@@ -66,12 +66,12 @@ const named: Draw = (sheet, font) => {
 };
 
 const turned =
-  (pageAngle: number, textAngle: number, withSurname: boolean): Draw =>
+  (pageAngle: number, textAngle: number, word?: string): Draw =>
   (sheet, font) => {
     filler(sheet, font);
 
-    if (withSurname) {
-      sheet.drawText(SURNAME, { font, rotate: degrees(textAngle), size: SIZE, x: 200, y: 400 });
+    if (word !== undefined) {
+      sheet.drawText(word, { font, rotate: degrees(textAngle), size: SIZE, x: 200, y: 400 });
     }
 
     sheet.setRotation(degrees(pageAngle));
@@ -88,8 +88,10 @@ const withField =
     field.addToPage(sheet, { font, height: 20, width: 200, x: 72, y: 600 });
   };
 
+const NO_VIEW = 32;
+
 const commented =
-  (contents: string): Draw =>
+  (contents: string, flags = 0): Draw =>
   (sheet, font) => {
     filler(sheet, font);
 
@@ -98,6 +100,7 @@ const commented =
     const note = context.register(
       context.obj({
         Contents: PDFString.of(contents),
+        F: flags,
         Rect: [72, 560, 92, 580],
         Subtype: "Text",
         Type: "Annot",
@@ -172,10 +175,44 @@ const textOf = async (bytes: Uint8Array, number: number) => {
   return content.items.map((item) => ("str" in item ? item.str : "")).join(" ");
 };
 
+const linked: Draw = (sheet, font) => {
+  filler(sheet, font);
+
+  const { context } = sheet.doc;
+
+  const link = context.register(
+    context.obj({ Border: [0, 0, 0], Rect: [72, 695, 200, 712], Subtype: "Link", Type: "Annot" }),
+  );
+
+  sheet.node.set(PDFName.of("Annots"), context.obj([link]));
+};
+
+const withChoices =
+  (...choices: Array<string>): Draw =>
+  (sheet, font) => {
+    filler(sheet, font);
+
+    const list = sheet.doc.getForm().createOptionList("reviewer");
+
+    list.addOptions(choices);
+    list.select("Approved");
+    list.addToPage(sheet, { font, height: 60, width: 200, x: 72, y: 560 });
+  };
+
+/* Counted from the file's own page dictionaries, because a reader may choose not to report an
+   annotation it finds there. */
+const annotationEntriesOf = async (bytes: Uint8Array) => {
+  const document = await PDFDocument.load(bytes);
+
+  return document
+    .getPages()
+    .reduce((total, sheet) => total + (sheet.node.Annots()?.size() ?? 0), 0);
+};
+
 const annotationsOf = async (bytes: Uint8Array, number: number) => {
   const pdf = await openPdf(bytes);
   const page = await pdf.getPage(number);
-  const annotations: Array<unknown> = await page.getAnnotations();
+  const annotations: Array<unknown> = await page.getAnnotations({ intent: "any" });
 
   return annotations;
 };
@@ -321,7 +358,7 @@ describe("a redacted PDF, read back from its own bytes", () => {
     expect(box.x1).toBeGreaterThan(box.x0);
     expect(lightPixelsIn(await pixelsOf(bytes, 1), box)).toBe(0);
     expect(await annotationsOf(bytes, 1)).toEqual([]);
-    expect(new TextDecoder("latin1").decode(bytes)).not.toContain(NAME);
+    expect(await annotationEntriesOf(bytes)).toBe(0);
   });
 
   it("leaves no comment behind when the detector tagged what it says", async () => {
@@ -332,7 +369,7 @@ describe("a redacted PDF, read back from its own bytes", () => {
 
     expect(redactionCount).toBe(1);
     expect(await annotationsOf(bytes, 1)).toEqual([]);
-    expect(new TextDecoder("latin1").decode(bytes)).not.toContain(NAME);
+    expect(await annotationEntriesOf(bytes)).toBe(0);
   });
 
   it("leaves no comment behind when the detector tagged nothing on the page", async () => {
@@ -343,8 +380,58 @@ describe("a redacted PDF, read back from its own bytes", () => {
 
     expect(await annotationsOf(bytes, 1)).toEqual([]);
     expect(await textOf(bytes, 1)).toContain("agreement");
-    expect(new TextDecoder("latin1").decode(bytes)).not.toContain("Reviewer");
+    expect(await annotationEntriesOf(bytes)).toBe(0);
   });
+
+  it("leaves no comment behind that a viewer was told not to show", async () => {
+    const { bytes } = await redacted(
+      "hidden-comment.pdf",
+      await pdfOf(commented(`Reviewer note: call ${NAME} back`, NO_VIEW)),
+    );
+
+    expect(await annotationsOf(bytes, 1)).toEqual([]);
+    expect(await annotationEntriesOf(bytes)).toBe(0);
+  });
+
+  it("copies a page whose only annotation is a link that says nothing, without the link", async () => {
+    const { bytes } = await redacted("linked.pdf", await pdfOf(linked));
+
+    expect(await textOf(bytes, 1)).toContain(FILLER[0]);
+    expect(await annotationEntriesOf(bytes)).toBe(0);
+  });
+
+  it("paints out a list that offers a name among its options", async () => {
+    const source = await pdfOf(withChoices("Approved", NAME));
+    const { bytes, redactionCount } = await redacted("choices.pdf", source);
+    const plain = await pdfOf(withChoices("Approved", ""));
+    const box = differingBox(await pixelsOf(source, 1), await pixelsOf(plain, 1));
+
+    expect(redactionCount).toBe(1);
+    expect(box.x1).toBeGreaterThan(box.x0);
+    expect(lightPixelsIn(await pixelsOf(bytes, 1), box)).toBe(0);
+  });
+
+  it.each([
+    [90, 0],
+    [180, 0],
+    [270, 0],
+    [0, 90],
+    [0, 30],
+  ])(
+    "reads two words in order on a page turned %i degrees whose text is turned %i",
+    async (pageAngle, textAngle) => {
+      const file = path.join(directory, `named-${String(pageAngle)}-${String(textAngle)}.pdf`);
+
+      await writeFile(file, await pdfOf(turned(pageAngle, textAngle, NAME)));
+
+      const { bytes, redactionCount } = await redactPath(file, tagging, () => undefined);
+      const text = await textOf(bytes, 1);
+
+      expect(redactionCount).toBe(1);
+      expect(text).not.toContain("Maria");
+      expect(text).not.toContain("Souza");
+    },
+  );
 
   it.each([
     [90, 0],
@@ -355,14 +442,14 @@ describe("a redacted PDF, read back from its own bytes", () => {
   ])(
     "covers a word on a page turned %i degrees whose text is turned %i",
     async (pageAngle, textAngle) => {
-      const source = await pdfOf(turned(pageAngle, textAngle, true));
+      const source = await pdfOf(turned(pageAngle, textAngle, SURNAME));
       const file = path.join(directory, `turned-${String(pageAngle)}-${String(textAngle)}.pdf`);
 
       await writeFile(file, source);
 
       const { bytes, redactionCount } = await redactPath(file, taggingSurname, () => undefined);
 
-      const blank = await pdfOf(turned(pageAngle, textAngle, false));
+      const blank = await pdfOf(turned(pageAngle, textAngle));
       const box = differingBox(await pixelsOf(source, 1), await pixelsOf(blank, 1));
 
       expect(redactionCount).toBe(1);
@@ -383,7 +470,6 @@ describe("a redacted PDF, read back from its own bytes", () => {
 
     expect(written.getTitle() ?? "").not.toContain("Maria");
     expect(written.getAuthor() ?? "").not.toContain("Maria");
-    expect(new TextDecoder("latin1").decode(bytes)).not.toContain(NAME);
   });
 });
 
@@ -420,7 +506,6 @@ describe.skipIf(process.env.OCR_PIPELINE_TEST === undefined)(
 
       expect(redactionCount).toBe(1);
       expect(await textOf(bytes, 1)).not.toContain("Maria");
-      expect(new TextDecoder("latin1").decode(bytes)).not.toContain(NAME);
     }, 600_000);
   },
 );

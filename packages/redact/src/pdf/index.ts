@@ -17,7 +17,7 @@ import { annotationSurface, isAnnotationSurface } from "./annotations";
 import { OffscreenCanvasFactory } from "./canvas-factory";
 import { NoFilterFactory } from "./filter-factory";
 import { paintsReadableImage } from "./page-images";
-import { textLayerWords } from "./text-layer";
+import { inFrameOrder, textLayerWords } from "./text-layer";
 import type { MeasureText } from "./text-layer";
 
 const SCALE = 2;
@@ -165,7 +165,7 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
 
       const scanned = await withPage(pdf, number, async (proxy, viewport) => {
         const content = await proxy.getTextContent();
-        const noted = annotationSurface(await proxy.getAnnotations(), viewport);
+        const noted = annotationSurface(await proxy.getAnnotations({ intent: "any" }), viewport);
         const extras = noted === undefined ? [] : [noted];
 
         const layerText = content.items
@@ -179,8 +179,9 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
           warnings.add("warning.scannedPages");
         }
 
-        const typed = inReadingOrder(
+        const typed = inFrameOrder(
           textLayerWords({ items: content.items, styles: content.styles, viewport }, measureText()),
+          inReadingOrder,
         );
 
         const layered = typed.length >= MIN_LAYER_WORDS;
@@ -265,6 +266,8 @@ const applyPdf: Redactor["apply"] = async ({ analysis, decisions, file, onProgre
 
         const [copied] = await out.copyPages(from, [number - 1]);
 
+        // pdf.js does not report every annotation it finds, and a copy would carry those out.
+        copied?.node.delete(pdfLib.PDFName.of("Annots"));
         out.addPage(copied);
 
         return true;

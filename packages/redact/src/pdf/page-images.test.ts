@@ -22,12 +22,25 @@ describe("paintsReadableImage", () => {
     expect(painting([TEXT, ["Ana Lima"]])).toBe(false);
   });
 
+  it("adds up a picture stored in strips", () => {
+    expect(
+      painting(
+        [OPS.paintImageXObject, ["strip", MIN_IMAGE_PIXELS / 2, 1]],
+        [OPS.paintImageXObject, ["strip", MIN_IMAGE_PIXELS / 2, 1]],
+      ),
+    ).toBe(true);
+  });
+
+  it("is true for a repeated picture, whose size it is not told", () => {
+    expect(painting([OPS.paintImageXObjectRepeat, ["img", 1, 1, [0, 0]]])).toBe(true);
+  });
+
   it("is true for a picture large enough to hold a scanned card", () => {
     expect(painting([OPS.paintImageXObject, ["img_p0_1", 1600, 500]])).toBe(true);
   });
 
   it("is false for a logo", () => {
-    expect(painting([OPS.paintImageXObject, ["img_p0_1", 120, 40]])).toBe(false);
+    expect(painting([OPS.paintImageXObject, ["img_p0_1", 60, 40]])).toBe(false);
   });
 
   it("draws the line at the pixel count it names", () => {
@@ -43,7 +56,7 @@ describe("paintsReadableImage", () => {
   it("finds the one large picture among small ones", () => {
     expect(
       painting(
-        [OPS.paintImageXObject, ["logo", 120, 40]],
+        [OPS.paintImageXObject, ["logo", 60, 40]],
         [TEXT, ["Ana Lima"]],
         [OPS.paintImageXObject, ["scan", 1600, 500]],
       ),

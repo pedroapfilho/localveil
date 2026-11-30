@@ -68,6 +68,18 @@ describe("tightenToVerified", () => {
     ).toContain(text);
   });
 
+  it("keeps a model address whose town is as short as a caption", () => {
+    const text = "Porto Alegre, CEP 90000-000";
+
+    expect(
+      kept(
+        [span(0, text.length, 0.9, "private_address")],
+        [span(18, 27, 1, "private_address")],
+        text,
+      ),
+    ).toContain(text);
+  });
+
   it("still drops a model span that adds a three-word caption", () => {
     const text = "Registro Geral nº 12.345.678-9";
 

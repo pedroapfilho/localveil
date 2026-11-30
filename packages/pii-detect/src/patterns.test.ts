@@ -72,6 +72,25 @@ describe("patternSpans", () => {
     expect(covered("card 4111 1111 1111 1111 123")).toEqual(["4111 1111 1111 1111"]);
   });
 
+  it("finds the second of two IBANs printed side by side", () => {
+    expect(covered("GB82 WEST 1234 5698 7654 32 GB29 NWBK 6016 1331 9268 19")).toEqual([
+      "GB82 WEST 1234 5698 7654 32",
+      "GB29 NWBK 6016 1331 9268 19",
+    ]);
+  });
+
+  it("does not take a shorter run for a card unless it is as long as a card usually is", () => {
+    expect(covered("ref 1000000000009 99")).toEqual([]);
+  });
+
+  it("does not take a run of one repeated digit for a card", () => {
+    expect(covered("serial 0000 0000 0000 0000 123")).toEqual([]);
+  });
+
+  it("leaves an address with too long a name before the @ to the model, never half covered", () => {
+    expect(covered(`${"a".repeat(70)}@example.com`)).toEqual([]);
+  });
+
   it("still leaves a card-length number alone when no shorter run passes Luhn either", () => {
     expect(covered("ref 4111 1111 1111 1112 12")).toEqual([]);
   });
@@ -81,6 +100,7 @@ describe("patternSpans", () => {
 
     expect(patternSpans("a".repeat(200_000))).toEqual([]);
     expect(patternSpans(`x@${"a.".repeat(100_000)}`)).toEqual([]);
+    expect(patternSpans("4111111111111112,".repeat(40_000))).toEqual([]);
     expect(performance.now() - started).toBeLessThan(2000);
   });
 

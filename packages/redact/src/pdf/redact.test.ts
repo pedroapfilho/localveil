@@ -34,6 +34,7 @@ const state = {
   pages: [] as Array<FakePage>,
   painted: [] as Array<string>,
   sourceOpens: true,
+  stripped: [] as Array<string>,
 };
 
 const TYPED = [2, 0, 0, -2, 0, 400];
@@ -137,7 +138,16 @@ vi.mock("pdf-lib", () => ({
           };
         },
         copyPages: (_from: PDFDocument, indices: Array<number>) =>
-          Promise.resolve(indices.map((index) => ({ index }))),
+          Promise.resolve(
+            indices.map((index) => ({
+              index,
+              node: {
+                delete: (key: string) => {
+                  state.stripped.push(`${String(index)}:${key}`);
+                },
+              },
+            })),
+          ),
         embedFont: () => Promise.resolve({}),
         embedPng: () => Promise.resolve({}),
         save: () => Promise.resolve(new Uint8Array([37, 80, 68, 70])),
@@ -147,6 +157,7 @@ vi.mock("pdf-lib", () => ({
         ? Promise.resolve({})
         : Promise.reject(new Error("This PDF is encrypted and cannot be reopened")),
   },
+  PDFName: { of: (name: string) => name },
   StandardFonts: { Helvetica: "Helvetica" },
 }));
 
@@ -248,6 +259,7 @@ beforeEach(() => {
   state.pages = [page("Invoice for Ana Lima")];
   state.painted = [];
   state.sourceOpens = true;
+  state.stripped = [];
   fixedWords.mockClear();
 
   vi.stubGlobal("OffscreenCanvas", FakeCanvas);
@@ -368,6 +380,24 @@ describe("a page that carries annotations", () => {
     await run();
 
     expect(state.copied).toEqual([1]);
+  });
+
+  it("is still copied when all it carries is a link that says nothing", async () => {
+    state.pages = [
+      { ...page("Invoice total due"), annotations: [{ rect: [0, 0, 20, 20], subtype: "Link" }] },
+    ];
+
+    await run();
+
+    expect(state.copied).toEqual([0]);
+  });
+
+  it("has its annotations taken off whenever it is copied", async () => {
+    state.pages = [page("Invoice total due")];
+
+    await run();
+
+    expect(state.stripped).toEqual(["0:Annots"]);
   });
 });
 
@@ -678,7 +708,7 @@ describe("a typed page that also paints a picture", () => {
   });
 
   it("is left to its text layer when the picture is too small to hold a line of text", async () => {
-    state.pages = [pictured([[120, 40]], ["Titular", "Ana", "Lima"])];
+    state.pages = [pictured([[60, 40]], ["Titular", "Ana", "Lima"])];
 
     await run(naming("Ana Lima"));
 

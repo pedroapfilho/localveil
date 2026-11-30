@@ -142,21 +142,21 @@ Language detection is not a model. It scores stopword frequency across the three
 
 ### Reading documents
 
-`pdfjs-dist` renders the pages, `pdf-lib` writes the redacted document back out, and `fflate` packs the result. A page whose text layer says enough is read from that layer, and a page whose layer is thin or missing is rendered and recognised instead. A thin layer is still read, and a typed page that carries a picture large enough to hold text is recognised as well, so nothing on a page goes out unread.
+`pdfjs-dist` renders the pages, `pdf-lib` writes the redacted document back out, and `fflate` packs the result. A page whose text layer says enough is read from that layer, and a page whose layer is thin or missing is rendered and recognised instead. A thin layer is still read, and a typed page that carries pictures large enough to hold a line of text is recognised as well. A text layer whose characters are mapped wrongly, and a picture drawn through a pattern, are not caught by either rule.
 
 ## Formats
 
-| Input                                                      | How it is read                         | What comes back                                                                         |
-| ---------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------- |
-| `.txt` `.md` `.csv` `.json` `.log`                         | Read as text                           | The same file with covered runs replaced by `█`                                         |
-| `.pdf`                                                     | Rendered, then recognised page by page | An image-per-page PDF with a searchable text layer rebuilt from the words that survived |
-| `.png` `.jpg` `.webp` `.gif` `.bmp` `.tif` `.avif` `.heic` | Recognised with OCR                    | The same image with black rectangles painted on                                         |
+| Input                                                      | How it is read                     | What comes back                                                               |
+| ---------------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------- |
+| `.txt` `.md` `.csv` `.json` `.log`                         | Read as text                       | The same file with covered runs replaced by `█`                               |
+| `.pdf`                                                     | From its text layer, or recognised | Covered pages as images with a rebuilt searchable text layer; the rest copied |
+| `.png` `.jpg` `.webp` `.gif` `.bmp` `.tif` `.avif` `.heic` | Recognised with OCR                | The same image with black rectangles painted on                               |
 
 HEIC and TIFF open only where something decodes them. Among browsers that is Safari; Chromium and Firefox fail such a file, and the CLI does not list either, because its canvas has no decoder for them.
 
 A redacted PDF is rasterised rather than annotated. Drawing boxes over live text leaves the words in the file for anyone to copy out, which is not redaction. Rasterising costs the original text layer, so one is rebuilt from the recognised words that were not covered, and the output stays searchable.
 
-A page with nothing to cover is copied as it is, unless it carries a form field, a comment or a link: what those say is read like the rest of the page, and the page is rebuilt as an image so none of them travel with it.
+A page with nothing to cover is copied instead, with its annotations taken off. What a form field, a comment or a link says is read like the rest of the page, and a page that carries a field, a comment or a link with an address is rebuilt as an image so none of them travel with it.
 
 ## Privacy
 

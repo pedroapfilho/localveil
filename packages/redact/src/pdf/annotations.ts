@@ -17,19 +17,45 @@ const stringsOf = (value: unknown): Array<string> => {
 const strOf = (value: unknown): Array<string> =>
   typeof value === "object" && value !== null && "str" in value ? stringsOf(value.str) : [];
 
-/* What an annotation says lives outside the page's text: a comment's body and its author, the value
-   typed into a form field, the address a link opens. */
+const optionOf = (option: unknown): Array<string> =>
+  typeof option === "object" && option !== null
+    ? [
+        ...("displayValue" in option ? stringsOf(option.displayValue) : []),
+        ...("exportValue" in option ? stringsOf(option.exportValue) : []),
+      ]
+    : [];
+
+const optionsOf = (value: unknown): Array<string> =>
+  Array.isArray(value) ? value.flatMap(optionOf) : [];
+
+/* Where pdf.js keeps what an annotation says: a comment's body and its author, a field's value,
+   its default, the text it is drawn with and the options it offers, and the address a link opens. */
+const SAID_IN = new Map<string, (value: unknown) => Array<string>>([
+  ["alternativeText", stringsOf],
+  ["contentsObj", strOf],
+  ["defaultFieldValue", stringsOf],
+  ["fieldValue", stringsOf],
+  ["options", optionsOf],
+  ["textContent", stringsOf],
+  ["titleObj", strOf],
+  ["url", stringsOf],
+]);
+
+const subtypeOf = (annotation: unknown) =>
+  typeof annotation === "object" && annotation !== null && "subtype" in annotation
+    ? annotation.subtype
+    : undefined;
+
+/* pdf.js repeats a comment's text on its popup, whose rectangle is where the popup would open, not
+   where anything is drawn. */
 const textsOf = (annotation: unknown): Array<string> => {
-  if (typeof annotation !== "object" || annotation === null) {
+  if (typeof annotation !== "object" || annotation === null || subtypeOf(annotation) === "Popup") {
     return [];
   }
 
-  return [
-    ...("contentsObj" in annotation ? strOf(annotation.contentsObj) : []),
-    ...("titleObj" in annotation ? strOf(annotation.titleObj) : []),
-    ...("fieldValue" in annotation ? stringsOf(annotation.fieldValue) : []),
-    ...("url" in annotation ? stringsOf(annotation.url) : []),
-  ];
+  const fields: Array<[string, unknown]> = Object.entries(annotation);
+
+  return fields.flatMap(([key, value]) => SAID_IN.get(key)?.(value) ?? []);
 };
 
 const numberAt = (values: ReadonlyArray<unknown>, index: number) => {
@@ -68,21 +94,31 @@ const wordsOf = (annotation: unknown, viewport: AnnotationViewport): Array<WordI
     return [];
   }
 
-  return textsOf(annotation).flatMap((text) =>
+  // A field's value and the text it is drawn with are usually the same words, said twice.
+  return [...new Set(textsOf(annotation))].flatMap((text) =>
     text.split(/\s+/v).flatMap((word) => (word.length === 0 ? [] : [{ bbox, text: word }])),
   );
+};
+
+/* A link that says nothing and a popup draw nothing of their own, so a page that carries only
+   those can still be copied once its annotations are taken off it. Anything else, a stamp or a
+   filled field, is part of what the page shows and only survives in a picture of the page. */
+const drawsOrSays = (annotation: unknown, viewport: AnnotationViewport) => {
+  const subtype = subtypeOf(annotation);
+
+  return (subtype !== "Link" && subtype !== "Popup") || wordsOf(annotation, viewport).length > 0;
 };
 
 const annotationSurface = (
   annotations: ReadonlyArray<unknown>,
   viewport: AnnotationViewport,
 ): AnnotationSurface | undefined =>
-  annotations.length === 0
-    ? undefined
-    : {
+  annotations.some((annotation) => drawsOrSays(annotation, viewport))
+    ? {
         ...surfaceOf(annotations.flatMap((annotation) => wordsOf(annotation, viewport))),
         annotations: true,
-      };
+      }
+    : undefined;
 
 const isAnnotationSurface = (reading: PageSurface) =>
   "annotations" in reading && reading.annotations === true;

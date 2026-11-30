@@ -7,7 +7,7 @@ type ImageOps = {
 
 type OperatorList = { argsArray: ReadonlyArray<unknown>; fnArray: ReadonlyArray<number> };
 
-const MIN_IMAGE_PIXELS = 40_000;
+const MIN_IMAGE_PIXELS = 10_000;
 
 const sizeIn = (value: unknown) =>
   typeof value === "object" &&
@@ -32,18 +32,28 @@ const pixelsOf = (args: unknown) => {
   return typeof width === "number" && typeof height === "number" ? width * height : sizeIn(first);
 };
 
-/* A picture this large can hold a line of readable text, a scanned card or a screenshot, that the
-   page's own text layer knows nothing about. A logo or a rule is smaller and not worth a second
-   reading of the page. */
+/* Pictures adding up to this much can hold a line of readable text, a scanned card or a
+   screenshot, that the page's own text layer knows nothing about. They are added up because a scan
+   is often stored in strips. A repeated picture reports where it is drawn, not how big it is, so
+   it counts as enough on its own. */
 const paintsReadableImage = ({ argsArray, fnArray }: OperatorList, ops: ImageOps) => {
-  const painters = new Set([
+  const sized = new Set([
     ops.paintImageMaskXObject,
     ops.paintImageXObject,
-    ops.paintImageXObjectRepeat,
     ops.paintInlineImageXObject,
   ]);
 
-  return fnArray.some((fn, at) => painters.has(fn) && pixelsOf(argsArray[at]) >= MIN_IMAGE_PIXELS);
+  let pixels = 0;
+
+  for (const [at, fn] of fnArray.entries()) {
+    if (fn === ops.paintImageXObjectRepeat) {
+      return true;
+    }
+
+    pixels += sized.has(fn) ? pixelsOf(argsArray[at]) : 0;
+  }
+
+  return pixels >= MIN_IMAGE_PIXELS;
 };
 
 export { MIN_IMAGE_PIXELS, paintsReadableImage };

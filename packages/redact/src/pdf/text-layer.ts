@@ -22,6 +22,12 @@ type Layer = {
 
 type MeasureText = (text: string, fontFamily: string) => number;
 
+/* `frame` is the same box in the run's own axes, where its text reads left to right whatever way
+   the page or the run is turned. Reading order is worked out there; paint uses `bbox`. */
+type LayerWord = WordInput & { frame: Bbox };
+
+type Order = (words: ReadonlyArray<WordInput>) => Array<WordInput>;
+
 const UNSTYLED: LayerStyle = { ascent: 1, descent: 0, fontFamily: "sans-serif" };
 
 const BLEED = 0.5;
@@ -30,15 +36,18 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const countGraphemes = (value: string) => [...GRAPHEMES.segment(value)].length;
 
-const isLayerItem = (value: unknown): value is LayerItem =>
+const isSized = (value: unknown): value is { height: number; width: number } =>
   typeof value === "object" &&
   value !== null &&
-  "str" in value &&
-  typeof value.str === "string" &&
   "width" in value &&
   typeof value.width === "number" &&
   "height" in value &&
-  typeof value.height === "number" &&
+  typeof value.height === "number";
+
+const isLayerItem = (value: unknown): value is LayerItem =>
+  isSized(value) &&
+  "str" in value &&
+  typeof value.str === "string" &&
   "transform" in value &&
   Array.isArray(value.transform);
 
@@ -79,7 +88,7 @@ const wordsIn = (
   item: LayerItem,
   placed: Matrix,
   { measure, pageScale, style }: Setting,
-): Array<WordInput> => {
+): Array<LayerWord> => {
   const glyphs = countGraphemes(item.str);
 
   if (glyphs === 0 || item.str.trim().length === 0) {
@@ -94,9 +103,6 @@ const wordsIn = (
   const offsetOf = (graphemes: number, text: string) =>
     measured > 0 ? (measure(text, style.fontFamily) / measured) * width : graphemes * per;
 
-  /* A run advances along its own baseline and rises along its own up axis, and neither is the
-     canvas's once the page or the text is turned. The box is whatever upright rectangle holds the
-     word's four corners. */
   const along = directionOf(placed[0], placed[1], [1, 0]);
   const up = directionOf(placed[2], placed[3], [0, -1]);
 
@@ -124,7 +130,17 @@ const wordsIn = (
     };
   };
 
-  const words: Array<WordInput> = [];
+  const startAlong = placed[4] * along[0] + placed[5] * along[1];
+  const startDown = -(placed[4] * up[0] + placed[5] * up[1]);
+
+  const frameOf = (from: number, to: number): Bbox => ({
+    x0: startAlong + from,
+    x1: startAlong + to,
+    y0: startDown - height * style.ascent,
+    y1: startDown - height * style.descent,
+  });
+
+  const words: Array<LayerWord> = [];
   let at = 0;
   let before = "";
 
@@ -132,13 +148,10 @@ const wordsIn = (
     const length = countGraphemes(piece);
 
     if (piece.trim().length > 0) {
-      words.push({
-        bbox: boxOf(
-          offsetOf(at, before) - per * BLEED,
-          offsetOf(at + length, before + piece) + per * BLEED,
-        ),
-        text: piece,
-      });
+      const from = offsetOf(at, before) - per * BLEED;
+      const to = offsetOf(at + length, before + piece) + per * BLEED;
+
+      words.push({ bbox: boxOf(from, to), frame: frameOf(from, to), text: piece });
     }
 
     at += length;
@@ -151,7 +164,7 @@ const wordsIn = (
 const textLayerWords = (
   { items, styles, viewport }: Layer,
   measure: MeasureText,
-): Array<WordInput> => {
+): Array<LayerWord> => {
   const page = viewport.transform === undefined ? undefined : toMatrix(viewport.transform);
 
   if (page === undefined) {
@@ -175,6 +188,17 @@ const textLayerWords = (
   });
 };
 
-export { textLayerWords };
+const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<WordInput> => {
+  const placedBy = new Map<WordInput, WordInput>(
+    words.map(({ bbox, frame, text }) => [
+      { bbox: frame, text },
+      { bbox, text },
+    ]),
+  );
+
+  return order([...placedBy.keys()]).flatMap((framed) => placedBy.get(framed) ?? []);
+};
+
+export { inFrameOrder, textLayerWords };
 
 export type { MeasureText };

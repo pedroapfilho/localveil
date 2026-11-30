@@ -4,7 +4,7 @@ import { absorbNested } from "@repo/redact-core";
 type Pattern = {
   label: PiiLabel;
   matcher: RegExp;
-  trimsTail?: boolean;
+  trimmedTo?: (value: string) => boolean;
   verify?: (value: string) => boolean;
 };
 
@@ -77,6 +77,14 @@ const luhn = (value: string) => {
 
   return sum % 10 === 0;
 };
+
+const isUsualCard = (value: string) => {
+  const digits = digitsOf(value);
+
+  return (digits.length === 15 || digits.length === 16) && !/^(?<same>\d)\k<same>+$/v.test(digits);
+};
+
+const SHORTEST_IBAN = 15;
 
 const isIban = (value: string) => {
   const compact = value.replaceAll(/\s/gv, "").toUpperCase();
@@ -152,7 +160,7 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "private_email",
     matcher:
-      /[\p{Letter}\p{Number}._%+\-]{1,64}@[\p{Letter}\p{Number}.\-]{1,253}\.\p{Letter}{2,}/giv,
+      /(?<![\p{Letter}\p{Number}._%+\-])[\p{Letter}\p{Number}._%+\-]{1,64}@[\p{Letter}\p{Number}.\-]{1,253}\.\p{Letter}{2,}/giv,
   },
   {
     label: "account_number",
@@ -167,7 +175,7 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "account_number",
     matcher: /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b/gv,
-    trimsTail: true,
+    trimmedTo: (value) => value.replaceAll(" ", "").length >= SHORTEST_IBAN,
     verify: isIban,
   },
   {
@@ -178,7 +186,7 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "account_number",
     matcher: /\b(?:\d[ \-]?){12,18}\d\b/gv,
-    trimsTail: true,
+    trimmedTo: isUsualCard,
     verify: luhn,
   },
   {
@@ -215,51 +223,65 @@ const PATTERNS: ReadonlyArray<Pattern> = [
 
 /* A greedy match runs on into whatever follows the number, "BIC" after an IBAN or an expiry after
    a card, and the whole then fails its arithmetic. Dropping one trailing group at a time finds the
-   number that was there. */
+   number that was there. A shorter run is one more chance for a random number to pass, so only a
+   shape the pattern names is taken on the second try. */
 const verifiedEnd = (
   text: string,
   start: number,
   end: number,
-  { trimsTail, verify }: Pattern,
+  { trimmedTo, verify }: Pattern,
 ): number | undefined => {
-  if (verify === undefined) {
+  const whole = text.slice(start, end);
+
+  if (verify === undefined || verify(whole)) {
     return end;
   }
 
-  for (let stop = end; stop > start; stop = text.lastIndexOf(" ", stop - 1)) {
-    const candidate = text.slice(start, stop).trimEnd();
+  if (trimmedTo === undefined) {
+    return undefined;
+  }
 
-    if (verify(candidate)) {
+  for (let cut = whole.lastIndexOf(" "); cut > 0; cut = whole.lastIndexOf(" ", cut - 1)) {
+    const candidate = whole.slice(0, cut).trimEnd();
+
+    if (trimmedTo(candidate) && verify(candidate)) {
       return start + candidate.length;
-    }
-
-    if (trimsTail !== true) {
-      return undefined;
     }
   }
 
   return undefined;
 };
 
-const patternSpans = (text: string): Array<Span> => {
+const spansOf = (text: string, pattern: Pattern): Array<Span> => {
   const found: Array<Span> = [];
+  const { matcher } = pattern;
 
-  for (const pattern of PATTERNS) {
-    for (const match of text.matchAll(pattern.matcher)) {
-      const [start, matched] = match.indices?.groups?.value ?? [
-        match.index,
-        match.index + match[0].length,
-      ];
+  matcher.lastIndex = 0;
 
-      const end = verifiedEnd(text, start, matched, pattern);
+  for (let match = matcher.exec(text); match !== null; match = matcher.exec(text)) {
+    const [start, matched] = match.indices?.groups?.value ?? [
+      match.index,
+      match.index + match[0].length,
+    ];
 
-      if (end !== undefined) {
-        found.push({ end, label: pattern.label, score: 1, start });
+    const end = verifiedEnd(text, start, matched, pattern);
+
+    if (end !== undefined) {
+      found.push({ end, label: pattern.label, score: 1, start });
+
+      // What a trim let go of may be the start of the next number.
+      if (end < matched) {
+        matcher.lastIndex = end;
       }
     }
   }
 
-  return absorbNested(found).toSorted((left, right) => left.start - right.start);
+  return found;
 };
+
+const patternSpans = (text: string): Array<Span> =>
+  absorbNested(PATTERNS.flatMap((pattern) => spansOf(text, pattern))).toSorted(
+    (left, right) => left.start - right.start,
+  );
 
 export { isCnpj, isCpf, isIban, luhn, patternSpans };

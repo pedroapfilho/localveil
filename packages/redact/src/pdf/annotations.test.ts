@@ -44,6 +44,44 @@ describe("annotationSurface", () => {
     ]);
   });
 
+  it("reads every option a list offers, chosen or not", () => {
+    const read = surface({
+      fieldValue: "Approved",
+      options: [
+        { displayValue: "Approved", exportValue: "1" },
+        { displayValue: "Ana Lima", exportValue: "2" },
+      ],
+      rect: [10, 20, 30, 40],
+    });
+
+    expect(read?.text).toContain("Ana Lima");
+  });
+
+  it("reads a value once when the field is drawn with the same words", () => {
+    expect(
+      surface({ fieldValue: "Ana Lima", rect: [10, 20, 30, 40], textContent: ["Ana Lima"] })?.text,
+    ).toBe("Ana Lima");
+  });
+
+  it("reads the text a field is drawn with when that differs from its value", () => {
+    expect(
+      surface({ fieldValue: "2", rect: [10, 20, 30, 40], textContent: ["Ana Lima"] })?.text,
+    ).toBe("2 Ana Lima");
+  });
+
+  it("does not read a popup, which only repeats its comment somewhere nothing is drawn", () => {
+    const read = surface(
+      { contentsObj: { str: "call Ana" }, rect: [10, 20, 30, 40], subtype: "Text" },
+      { contentsObj: { str: "call Ana" }, rect: [200, 20, 300, 90], subtype: "Popup" },
+    );
+
+    expect(read?.text).toBe("call Ana");
+  });
+
+  it("is nothing for a page whose only annotations are links that say nothing", () => {
+    expect(surface({ rect: [10, 20, 30, 40], subtype: "Link" })).toBeUndefined();
+  });
+
   it("still marks a page whose annotations say nothing, so it is never copied", () => {
     const read = surface({ rect: [10, 20, 30, 40], subtype: "Square" });
 
