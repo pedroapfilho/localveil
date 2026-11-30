@@ -240,4 +240,15 @@ describe("inFrameOrder", () => {
       ),
     ).toEqual(["Ana", "Lima"]);
   });
+
+  it("keeps two words together when a third heads fifteen degrees off one of them", () => {
+    expect(
+      read(
+        { height: 10, str: "Ana", transform: [9.92, 1.29, -1.29, 9.92, 20, 100], width: 30 },
+        { height: 10, str: "Lima", transform: [9.91, 1.32, -1.32, 9.91, 60, 105], width: 40 },
+        { height: 10, str: "below", transform: [10, 0, 0, 10, 20, 60], width: 50 },
+        { height: 10, str: "Sample", transform: [9.91, -1.31, 1.31, 9.91, 200, 300], width: 60 },
+      ).join(" "),
+    ).toContain("Ana Lima");
+  });
 });

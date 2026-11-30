@@ -114,6 +114,19 @@ describe("patternSpans", () => {
     expect(covered("GB82WEST12345698765432reference")).toEqual(["GB82WEST12345698765432"]);
   });
 
+  it("finds one printed in groups of four with a word written straight after it", () => {
+    expect(covered("GB82 WEST 1234 5698 7654 32reference")).toEqual([
+      "GB82 WEST 1234 5698 7654 32",
+    ]);
+  });
+
+  it("finds a second address written straight after the first", () => {
+    expect(covered("alice@example.com--bob@example.com")).toEqual([
+      "alice@example.com",
+      "--bob@example.com",
+    ]);
+  });
+
   it("knows how long an IBAN from outside Europe is", () => {
     expect(covered("SA03 8000 0000 6080 1016 7519 GB39 NWBK 3112 3124 0012 48")).toEqual([
       "SA03 8000 0000 6080 1016 7519",

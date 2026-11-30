@@ -212,8 +212,8 @@ const STREET_ADDRESS = new RegExp(
 const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "private_email",
-    matcher:
-      /(?<![\p{Letter}\p{Number}._%+\-])[\p{Letter}\p{Number}._%+\-]+@[\p{Letter}\p{Number}.\-]+\.\p{Letter}{2,}/giv,
+    matcher: /[\p{Letter}\p{Number}._%+\-]+(?:@[\p{Letter}\p{Number}.\-]+\.\p{Letter}{2,})?/giv,
+    verify: (value) => value.includes("@"),
   },
   {
     label: "account_number",
@@ -234,7 +234,7 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   },
   {
     label: "account_number",
-    matcher: /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}/gv,
+    matcher: /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}/gv,
     registered: registeredIban,
     trimmedTo: () => false,
     verify: isIban,

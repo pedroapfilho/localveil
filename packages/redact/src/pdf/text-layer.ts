@@ -32,7 +32,7 @@ const UNSTYLED: LayerStyle = { ascent: 1, descent: 0, fontFamily: "sans-serif" }
 
 const BLEED = 0.5;
 
-const SAME_HEADING = 15;
+const SAME_HEADING = 5;
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -224,8 +224,9 @@ const unwound = (words: ReadonlyArray<LayerWord>): Array<LayerWord> => {
   return [...sorted.slice(start), ...sorted.slice(0, start)];
 };
 
-/* Words heading nearly the same way are read together on one pair of axes, the heading of the word
-   in the middle of them, so a scan whose lines each tilt a little and a run slanted into italics
+/* Words are read together while each heads nearly the same way as the one before it, measured
+   neighbour to neighbour so no fixed line can fall between two words of one name. They share one
+   pair of axes, the heading of the word in the middle of them, so a scan whose lines each tilt a little and a run slanted into italics
    sit on the same lines as the text beside them. Words heading another way share no axes with
    those, so a slanted watermark is read on its own, after the body it lies across. */
 const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<WordInput> => {
@@ -233,12 +234,12 @@ const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<Word
 
   for (const word of unwound(words)) {
     const group = groups.at(-1);
-    const [first] = group ?? [];
+    const previous = group?.at(-1);
 
     if (
       group === undefined ||
-      first === undefined ||
-      (word.heading - first.heading + 360) % 360 > SAME_HEADING
+      previous === undefined ||
+      (word.heading - previous.heading + 360) % 360 > SAME_HEADING
     ) {
       groups.push([word]);
     } else {

@@ -729,6 +729,21 @@ describe("a typed page that also paints a picture", () => {
     expect(state.drawn[0]).not.toContain("Titular");
   });
 
+  it("still reads a word the recogniser saw where the text layer says something else", async () => {
+    state.pages = [
+      {
+        images: [[1600, 500]],
+        layer: "Fatura para o cliente em Recife com telefone e endereco e conta e data e mais",
+        layout: Array.from({ length: 15 }, (_unused, at): [number, number] => [at * 20, 190]),
+        scanned: ["Ana", "Lima"],
+      },
+    ];
+
+    const { redactionCount } = await run(naming("Ana Lima"));
+
+    expect(redactionCount).toBe(1);
+  });
+
   it("keeps each place a name sits in its text a decision of its own", async () => {
     state.pages = [
       {

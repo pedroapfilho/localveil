@@ -141,11 +141,13 @@ const pageOf = (readings: Array<PageSurface>) => {
 const overlap = (left: Bbox, right: Bbox) =>
   left.x0 < right.x1 && left.x1 > right.x0 && left.y0 < right.y1 && left.y1 > right.y0;
 
-/* The first reading says what stays visible. A full text layer is the better witness of that, and
-   a recogniser asked to read its page as well is only wanted for what the layer does not hold, a
-   picture's text: the words it reads over the layer's own are the same words a second time. A thin
-   layer is no witness, but its words are still in the file and still have to be read, or a page
-   copied untouched carries them out unseen. */
+const sameWord = (own: WordInput, read: WordInput) =>
+  overlap(own.bbox, read.bbox) && own.text.toLowerCase() === read.text.toLowerCase();
+
+/* The first reading says what stays visible, and a full text layer is the better witness of that.
+   A recogniser asked to read such a page too is wanted for what the layer does not say: a word it
+   reads where the layer has the same word is that word twice. A thin layer is no witness, but its
+   words are still in the file and have to be read, or a copied page carries them out unseen. */
 const readingsOf = (typed: ReadonlyArray<WordInput>, scan: ReadonlyArray<PageSurface>) => {
   const layer = typed.length === 0 ? [] : [surfaceOf(typed)];
 
@@ -154,7 +156,7 @@ const readingsOf = (typed: ReadonlyArray<WordInput>, scan: ReadonlyArray<PageSur
   }
 
   const beside = scan.flatMap(({ words }) => {
-    const apart = words.filter((word) => !typed.some((own) => overlap(own.bbox, word.bbox)));
+    const apart = words.filter((word) => !typed.some((own) => sameWord(own, word)));
 
     return apart.length === 0 ? [] : [surfaceOf(apart)];
   });
