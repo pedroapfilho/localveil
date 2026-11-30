@@ -136,6 +136,15 @@ const pageOf = (readings: Array<PageSurface>) => {
   return readings.length === 1 && only !== undefined ? only : { readings };
 };
 
+/* The first reading says what stays visible. A full text layer is the better witness of that; a
+   thin one is not, but its words are still in the file and still have to be read, or a page copied
+   untouched carries them out unseen. */
+const readingsOf = (typed: ReadonlyArray<WordInput>, scan: ReadonlyArray<PageSurface>) => {
+  const layer = typed.length === 0 ? [] : [surfaceOf(typed)];
+
+  return typed.length >= MIN_LAYER_WORDS ? [...layer, ...scan] : [...scan, ...layer];
+};
+
 const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
   withPdf(file, async (pdf, _pdfLib, ops) => {
     onProgress("stage.reading");
@@ -197,12 +206,7 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
           warnings.add("warning.lowConfidence");
         }
 
-        /* The first reading says what stays visible. A full text layer is the better witness of
-           that; a thin one is not, but its words are still in the file and still have to be read,
-           or a page copied untouched carries them out unseen. */
-        const layer = typed.length === 0 ? [] : [surfaceOf(typed)];
-        const scan = scanOf(reading).readings;
-        const passes = layered ? [...layer, ...scan, ...extras] : [...scan, ...layer, ...extras];
+        const passes = [...readingsOf(typed, scanOf(reading).readings), ...extras];
 
         return {
           found: typed.length > 0 || reading.legibility !== "blank",
