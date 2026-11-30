@@ -11,6 +11,8 @@ import type { FileStageKey } from "../pipeline/stages";
 import type { StageProgress } from "../pipeline/types";
 
 type FakePage = {
+  annotations?: Array<object>;
+  images?: Array<[width: number, height: number]>;
   layer: string;
   layout?: Array<[x: number, y: number]>;
   legibility?: TextReading["legibility"];
@@ -36,6 +38,13 @@ const state = {
 
 const TYPED = [2, 0, 0, -2, 0, 400];
 
+const OPS = vi.hoisted(() => ({
+  paintImageMaskXObject: 83,
+  paintImageXObject: 85,
+  paintImageXObjectRepeat: 88,
+  paintInlineImageXObject: 86,
+}));
+
 vi.mock("#pdfjs-worker", () => {
   Object.assign(globalThis, { pdfjsWorker: {} });
 
@@ -59,6 +68,12 @@ vi.mock("#pdfjs", () => ({
           cleanup: () => {
             events.push(`cleanup:${String(number)}`);
           },
+          getAnnotations: () => Promise.resolve(page.annotations ?? []),
+          getOperatorList: () =>
+            Promise.resolve({
+              argsArray: (page.images ?? []).map(([width, height]) => ["img", width, height]),
+              fnArray: (page.images ?? []).map(() => OPS.paintImageXObject),
+            }),
           getTextContent: () => {
             events.push(`text:${String(number)}`);
 
@@ -71,7 +86,12 @@ vi.mock("#pdfjs", () => ({
               styles: {},
             });
           },
-          getViewport: () => ({ height: 200, transform: state.layerTransform, width: 400 }),
+          getViewport: () => ({
+            convertToViewportPoint: (x: number, y: number) => [x, y],
+            height: 200,
+            transform: state.layerTransform,
+            width: 400,
+          }),
           render: ({ canvasContext }: { canvasContext: { canvas: object } }) => {
             events.push(`render:${String(number)}`);
             rendered.set(canvasContext.canvas, page);
@@ -83,6 +103,7 @@ vi.mock("#pdfjs", () => ({
       numPages: state.pages.length,
     }),
   }),
+  OPS,
 }));
 
 vi.mock("pdf-lib", () => ({
@@ -317,6 +338,36 @@ describe("pages without redactions", () => {
 
     expect(state.copied).toEqual([]);
     expect(state.drawn).toHaveLength(2);
+  });
+});
+
+describe("a page that carries annotations", () => {
+  const NOTE = { contentsObj: { str: "call Rui Costa back" }, rect: [0, 0, 20, 20] };
+
+  it("is painted rather than copied, even with nothing to cover", async () => {
+    state.pages = [{ ...page("Invoice total due"), annotations: [NOTE] }];
+
+    await run();
+
+    expect(state.copied).toEqual([]);
+    expect(state.drawn).toHaveLength(1);
+  });
+
+  it("is covered where the annotation says a name the page does not", async () => {
+    state.pages = [{ ...page("Invoice total due"), annotations: [NOTE] }];
+
+    const { redactionCount } = await run(naming("Rui Costa"));
+
+    expect(redactionCount).toBe(1);
+    expect(state.painted).toHaveLength(1);
+  });
+
+  it("leaves the page beside it to be copied", async () => {
+    state.pages = [{ ...page("Invoice total due"), annotations: [NOTE] }, page("Thank you")];
+
+    await run();
+
+    expect(state.copied).toEqual([1]);
   });
 });
 
@@ -590,6 +641,73 @@ describe("a typed page", () => {
     expect(detect).toHaveBeenCalledWith(
       "The parties have executed this agreement Ana Lima Name of Recipient Please Print",
     );
+  });
+});
+
+describe("a typed page that also paints a picture", () => {
+  const LONG =
+    "Fatura para o cliente em Recife com telefone e endereco e conta e data e mais palavras";
+
+  const pictured = (images: Array<[number, number]>, scanned: Array<string>): FakePage => ({
+    images,
+    layer: LONG,
+    scanned,
+  });
+
+  beforeEach(() => {
+    state.layerTransform = TYPED;
+  });
+
+  it("is recognised as well, so a name only the picture shows is covered", async () => {
+    state.pages = [pictured([[1600, 500]], ["Titular", "Ana", "Lima"])];
+
+    const { redactionCount } = await run(naming("Ana Lima"));
+
+    expect(fixedWords).toHaveBeenCalledOnce();
+    expect(redactionCount).toBe(1);
+    expect(state.painted).toHaveLength(1);
+  });
+
+  it("still puts its own text layer back as what stayed visible", async () => {
+    state.pages = [pictured([[1600, 500]], ["Titular", "Ana", "Lima"])];
+
+    await run(naming("Ana Lima"));
+
+    expect(state.drawn[0]).toContain("Fatura");
+    expect(state.drawn[0]).not.toContain("Titular");
+  });
+
+  it("is left to its text layer when the picture is too small to hold a line of text", async () => {
+    state.pages = [pictured([[120, 40]], ["Titular", "Ana", "Lima"])];
+
+    await run(naming("Ana Lima"));
+
+    expect(fixedWords).not.toHaveBeenCalled();
+  });
+});
+
+describe("a page whose text layer is too thin to trust", () => {
+  beforeEach(() => {
+    state.layerTransform = TYPED;
+  });
+
+  it("still has that layer read, so words no recogniser can see are covered", async () => {
+    state.pages = [{ layer: "Prepared for Ana Lima", scanned: [] }];
+
+    const { redactionCount, warnings } = await run(naming("Ana Lima"));
+
+    expect(redactionCount).toBe(1);
+    expect(state.copied).toEqual([]);
+    expect(state.painted.length).toBeGreaterThan(0);
+    expect(warnings).not.toContain("warning.noText");
+  });
+
+  it("is still copied when neither reading holds anything to cover", async () => {
+    state.pages = [{ layer: "Prepared for the client", scanned: [] }];
+
+    await run(naming("Ana Lima"));
+
+    expect(state.copied).toEqual([0]);
   });
 });
 

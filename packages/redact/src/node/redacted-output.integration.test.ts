@@ -1,0 +1,426 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { createCanvas } from "@napi-rs/canvas";
+import type { Detect } from "@repo/redact-core";
+import type { PDFFont, PDFPage } from "pdf-lib";
+import { degrees, PDFDocument, PDFName, PDFString, rgb, StandardFonts } from "pdf-lib";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { documentOptions } from "../pdf/index";
+
+import { installCanvas } from "./canvas";
+import { redactPath } from "./redact-path";
+
+const NAME = "Maria Souza";
+
+const SURNAME = "Souza";
+
+const SCALE = 2;
+
+const DARK = 60;
+
+const SIZE = 11;
+
+const FILLER = [
+  "This agreement is made between the parties named below on the date shown.",
+  "Each party accepts the terms and will keep a signed copy for its records.",
+];
+
+type Draw = (sheet: PDFPage, font: PDFFont) => void;
+
+type Pixels = { data: Uint8ClampedArray; height: number; width: number };
+
+type Box = { x0: number; x1: number; y0: number; y1: number };
+
+const tagging: Detect = (text) => {
+  const spans = [];
+
+  for (let start = text.indexOf(NAME); start !== -1; start = text.indexOf(NAME, start + 1)) {
+    spans.push({ end: start + NAME.length, label: "private_person" as const, score: 0.9, start });
+  }
+
+  return Promise.resolve(spans);
+};
+
+const taggingSurname: Detect = (text) => {
+  const start = text.indexOf(SURNAME);
+
+  return Promise.resolve(
+    start === -1
+      ? []
+      : [{ end: start + SURNAME.length, label: "private_person" as const, score: 0.9, start }],
+  );
+};
+
+const filler: Draw = (sheet, font) => {
+  for (const [index, line] of FILLER.entries()) {
+    sheet.drawText(line, { font, size: SIZE, x: 72, y: 700 - index * 20 });
+  }
+};
+
+const named: Draw = (sheet, font) => {
+  filler(sheet, font);
+  sheet.drawText(NAME, { font, size: SIZE, x: 200, y: 400 });
+};
+
+const turned =
+  (pageAngle: number, textAngle: number, withSurname: boolean): Draw =>
+  (sheet, font) => {
+    filler(sheet, font);
+
+    if (withSurname) {
+      sheet.drawText(SURNAME, { font, rotate: degrees(textAngle), size: SIZE, x: 200, y: 400 });
+    }
+
+    sheet.setRotation(degrees(pageAngle));
+  };
+
+const withField =
+  (value: string): Draw =>
+  (sheet, font) => {
+    filler(sheet, font);
+
+    const field = sheet.doc.getForm().createTextField("applicant.name");
+
+    field.setText(value);
+    field.addToPage(sheet, { font, height: 20, width: 200, x: 72, y: 600 });
+  };
+
+const commented =
+  (contents: string): Draw =>
+  (sheet, font) => {
+    filler(sheet, font);
+
+    const { context } = sheet.doc;
+
+    const note = context.register(
+      context.obj({
+        Contents: PDFString.of(contents),
+        Rect: [72, 560, 92, 580],
+        Subtype: "Text",
+        Type: "Annot",
+      }),
+    );
+
+    sheet.node.set(PDFName.of("Annots"), context.obj([note]));
+  };
+
+const CARD = { height: 300, width: 1200 };
+
+/* A picture of text, the way a scanned card pasted into a typed page is: nothing in the page's own
+   text layer says what it shows. */
+const cardPng = (holder: string) => {
+  const canvas = createCanvas(CARD.width, CARD.height);
+  const context = canvas.getContext("2d");
+
+  context.fillStyle = "#FFFFFF";
+  context.fillRect(0, 0, CARD.width, CARD.height);
+  context.fillStyle = "#000000";
+  context.font = "64px sans-serif";
+  context.fillText("Passport holder", 40, 180);
+  context.fillText(holder, 640, 180);
+
+  return new Uint8Array(canvas.toBuffer("image/png"));
+};
+
+const withCard = async (holder: string) => {
+  const document = await PDFDocument.create();
+  const font = await document.embedFont(StandardFonts.Helvetica);
+  const sheet = document.addPage([612, 792]);
+
+  filler(sheet, font);
+  sheet.drawImage(await document.embedPng(cardPng(holder)), {
+    height: CARD.height / 3,
+    width: CARD.width / 3,
+    x: 72,
+    y: 400,
+  });
+
+  return document.save();
+};
+
+const hidden: Draw = (sheet, font) => {
+  sheet.drawText(`Prepared for ${NAME}`, { color: rgb(1, 1, 1), font, size: SIZE, x: 72, y: 700 });
+};
+
+const pdfOf = async (...pages: Array<Draw>) => {
+  const document = await PDFDocument.create();
+  const font = await document.embedFont(StandardFonts.Helvetica);
+
+  for (const draw of pages) {
+    draw(document.addPage([612, 792]), font);
+  }
+
+  return document.save();
+};
+
+const openPdf = async (bytes: Uint8Array) => {
+  await import("#pdfjs-worker");
+
+  const pdfjs = await import("#pdfjs");
+
+  return pdfjs.getDocument(documentOptions(new Uint8Array(bytes))).promise;
+};
+
+const textOf = async (bytes: Uint8Array, number: number) => {
+  const pdf = await openPdf(bytes);
+  const page = await pdf.getPage(number);
+  const content = await page.getTextContent();
+
+  return content.items.map((item) => ("str" in item ? item.str : "")).join(" ");
+};
+
+const annotationsOf = async (bytes: Uint8Array, number: number) => {
+  const pdf = await openPdf(bytes);
+  const page = await pdf.getPage(number);
+  const annotations: Array<unknown> = await page.getAnnotations();
+
+  return annotations;
+};
+
+const pixelsOf = async (bytes: Uint8Array, number: number): Promise<Pixels> => {
+  const pdf = await openPdf(bytes);
+  const page = await pdf.getPage(number);
+  const viewport = page.getViewport({ scale: SCALE });
+  const canvas = new OffscreenCanvas(viewport.width, viewport.height);
+  const context = canvas.getContext("2d");
+
+  if (context === null) {
+    throw new Error("The node canvas gave no 2d context");
+  }
+
+  await page.render({
+    background: "#FFFFFF",
+    canvas: null,
+    // pdf.js types only admit a DOM context; pdf/index.ts makes the same cast.
+    canvasContext: context as unknown as CanvasRenderingContext2D,
+    viewport,
+  }).promise;
+
+  return {
+    data: context.getImageData(0, 0, canvas.width, canvas.height).data,
+    height: canvas.height,
+    width: canvas.width,
+  };
+};
+
+const redAt = (pixels: Pixels, x: number, y: number) =>
+  pixels.data[(y * pixels.width + x) * 4] ?? 0;
+
+/* Where two renders of the same page differ is where the name's glyphs are, found without trusting
+   any geometry the redactor itself computed. */
+const differingBox = (left: Pixels, right: Pixels): Box => {
+  const box = { x0: left.width, x1: -1, y0: left.height, y1: -1 };
+
+  for (let y = 0; y < left.height; y += 1) {
+    for (let x = 0; x < left.width; x += 1) {
+      if (Math.abs(redAt(left, x, y) - redAt(right, x, y)) > DARK) {
+        box.x0 = Math.min(box.x0, x);
+        box.x1 = Math.max(box.x1, x);
+        box.y0 = Math.min(box.y0, y);
+        box.y1 = Math.max(box.y1, y);
+      }
+    }
+  }
+
+  return box;
+};
+
+const lightPixelsIn = (pixels: Pixels, box: Box) => {
+  let light = 0;
+
+  for (let y = box.y0; y <= box.y1; y += 1) {
+    for (let x = box.x0; x <= box.x1; x += 1) {
+      if (redAt(pixels, x, y) > DARK) {
+        light += 1;
+      }
+    }
+  }
+
+  return light;
+};
+
+installCanvas();
+
+describe("a redacted PDF, read back from its own bytes", () => {
+  let directory = "";
+
+  const redacted = async (name: string, bytes: Uint8Array) => {
+    const file = path.join(directory, name);
+
+    await writeFile(file, bytes);
+
+    return redactPath(file, tagging, () => undefined);
+  };
+
+  beforeAll(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), "localveil-redacted-output-"));
+  });
+
+  it("carries no trace of the name in the text layer of the page it painted", async () => {
+    const { bytes, redactionCount } = await redacted("typed.pdf", await pdfOf(named));
+    const text = await textOf(bytes, 1);
+
+    expect(redactionCount).toBe(1);
+    expect(text).not.toContain("Maria");
+    expect(text).not.toContain("Souza");
+    expect(text).toContain("agreement");
+  });
+
+  it("leaves every pixel under the name black", async () => {
+    const source = await pdfOf(named);
+    const { bytes } = await redacted("pixels.pdf", source);
+
+    const box = differingBox(await pixelsOf(source, 1), await pixelsOf(await pdfOf(filler), 1));
+
+    expect(box.x1).toBeGreaterThan(box.x0);
+    expect(lightPixelsIn(await pixelsOf(bytes, 1), box)).toBe(0);
+  });
+
+  it("keeps a page with nothing to cover readable while the page beside it is painted", async () => {
+    const { bytes } = await redacted("two-pages.pdf", await pdfOf(named, filler));
+
+    expect(await textOf(bytes, 1)).not.toContain("Maria");
+    expect(await textOf(bytes, 2)).toContain(FILLER[0]);
+  });
+
+  it("covers the name on a page where the detector never tagged it", async () => {
+    let asked = 0;
+
+    const onlyFirstPage: Detect = (text) => {
+      asked += 1;
+
+      return asked === 1 ? tagging(text) : Promise.resolve([]);
+    };
+
+    const file = path.join(directory, "repeats.pdf");
+
+    await writeFile(
+      file,
+      await pdfOf(named, (sheet, font) => {
+        filler(sheet, font);
+        sheet.drawText(NAME, { font, size: SIZE, x: 72, y: 660 });
+      }),
+    );
+
+    const { bytes } = await redactPath(file, onlyFirstPage, () => undefined);
+
+    expect(await textOf(bytes, 1)).not.toContain("Maria");
+    expect(await textOf(bytes, 2)).not.toContain("Maria");
+  });
+
+  it("paints out a form field whose value the detector tagged", async () => {
+    const source = await pdfOf(withField(NAME));
+    const { bytes, redactionCount } = await redacted("field.pdf", source);
+    const empty = await pdfOf(withField(""));
+    const box = differingBox(await pixelsOf(source, 1), await pixelsOf(empty, 1));
+
+    expect(redactionCount).toBe(1);
+    expect(box.x1).toBeGreaterThan(box.x0);
+    expect(lightPixelsIn(await pixelsOf(bytes, 1), box)).toBe(0);
+    expect(await annotationsOf(bytes, 1)).toEqual([]);
+    expect(new TextDecoder("latin1").decode(bytes)).not.toContain(NAME);
+  });
+
+  it("leaves no comment behind when the detector tagged what it says", async () => {
+    const { bytes, redactionCount } = await redacted(
+      "comment.pdf",
+      await pdfOf(commented(`Reviewer note: call ${NAME} back`)),
+    );
+
+    expect(redactionCount).toBe(1);
+    expect(await annotationsOf(bytes, 1)).toEqual([]);
+    expect(new TextDecoder("latin1").decode(bytes)).not.toContain(NAME);
+  });
+
+  it("leaves no comment behind when the detector tagged nothing on the page", async () => {
+    const { bytes } = await redacted(
+      "untagged-comment.pdf",
+      await pdfOf(commented("Reviewer note: call the client back")),
+    );
+
+    expect(await annotationsOf(bytes, 1)).toEqual([]);
+    expect(await textOf(bytes, 1)).toContain("agreement");
+    expect(new TextDecoder("latin1").decode(bytes)).not.toContain("Reviewer");
+  });
+
+  it.each([
+    [90, 0],
+    [180, 0],
+    [270, 0],
+    [0, 90],
+    [0, 30],
+  ])(
+    "covers a word on a page turned %i degrees whose text is turned %i",
+    async (pageAngle, textAngle) => {
+      const source = await pdfOf(turned(pageAngle, textAngle, true));
+      const file = path.join(directory, `turned-${String(pageAngle)}-${String(textAngle)}.pdf`);
+
+      await writeFile(file, source);
+
+      const { bytes, redactionCount } = await redactPath(file, taggingSurname, () => undefined);
+
+      const blank = await pdfOf(turned(pageAngle, textAngle, false));
+      const box = differingBox(await pixelsOf(source, 1), await pixelsOf(blank, 1));
+
+      expect(redactionCount).toBe(1);
+      expect(box.x1).toBeGreaterThan(box.x0);
+      expect(lightPixelsIn(await pixelsOf(bytes, 1), box)).toBe(0);
+      expect(await textOf(bytes, 1)).not.toContain(SURNAME);
+    },
+  );
+
+  it("drops the source document's title and author", async () => {
+    const document = await PDFDocument.load(await pdfOf(named));
+
+    document.setTitle(`Contract for ${NAME}`);
+    document.setAuthor(NAME);
+
+    const { bytes } = await redacted("metadata.pdf", await document.save());
+    const written = await PDFDocument.load(bytes);
+
+    expect(written.getTitle() ?? "").not.toContain("Maria");
+    expect(written.getAuthor() ?? "").not.toContain("Maria");
+    expect(new TextDecoder("latin1").decode(bytes)).not.toContain(NAME);
+  });
+});
+
+describe.skipIf(process.env.OCR_PIPELINE_TEST === undefined)(
+  "a redacted PDF whose pages need recognising, read back from its own bytes",
+  () => {
+    let directory = "";
+
+    beforeAll(async () => {
+      directory = await mkdtemp(path.join(tmpdir(), "localveil-recognised-output-"));
+    });
+
+    it("covers a name that only a picture on a typed page shows", async () => {
+      const source = await withCard("Souza");
+      const file = path.join(directory, "card.pdf");
+
+      await writeFile(file, source);
+
+      const { bytes, redactionCount } = await redactPath(file, taggingSurname, () => undefined);
+      const box = differingBox(await pixelsOf(source, 1), await pixelsOf(await withCard(""), 1));
+      const area = (box.x1 - box.x0 + 1) * (box.y1 - box.y0 + 1);
+
+      expect(redactionCount).toBeGreaterThan(0);
+      expect(box.x1).toBeGreaterThan(box.x0);
+      expect(lightPixelsIn(await pixelsOf(bytes, 1), box) / area).toBeLessThan(0.02);
+    }, 600_000);
+
+    it("covers words in a text layer that no recogniser can see", async () => {
+      const file = path.join(directory, "hidden.pdf");
+
+      await writeFile(file, await pdfOf(hidden));
+
+      const { bytes, redactionCount } = await redactPath(file, tagging, () => undefined);
+
+      expect(redactionCount).toBe(1);
+      expect(await textOf(bytes, 1)).not.toContain("Maria");
+      expect(new TextDecoder("latin1").decode(bytes)).not.toContain(NAME);
+    }, 600_000);
+  },
+);

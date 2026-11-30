@@ -147,3 +147,44 @@ describe("textLayerWords", () => {
     expect(words.map((entry) => entry.text)).toEqual(["Ana", "👩‍👩‍👧‍👦", "Lima"]);
   });
 });
+
+const turned = (transform: Array<number>, viewport = VIEWPORT) =>
+  textLayerWords(
+    { items: [{ height: 10, str: "Ana", transform, width: 30 }], styles: STYLES, viewport },
+    byCharacter,
+  );
+
+describe("a run that does not run left to right", () => {
+  it("stands a box on end for text turned a quarter turn", () => {
+    const [word] = turned([0, 10, -10, 0, 100, 100]);
+
+    assert.isDefined(word);
+
+    expect(word.bbox.y1 - word.bbox.y0).toBeGreaterThan(word.bbox.x1 - word.bbox.x0);
+  });
+
+  it("runs a box back from where upside-down text starts", () => {
+    const [word] = turned([-10, 0, 0, -10, 100, 100]);
+
+    assert.isDefined(word);
+
+    expect(word.bbox.x0).toBeLessThan(200);
+    expect(word.bbox.x1).toBeCloseTo(210, 1);
+  });
+
+  it("stands a box on end for upright text on a page turned a quarter turn", () => {
+    const [word] = turned([10, 0, 0, 10, 100, 100], { transform: [0, 2, 2, 0, 0, 0] });
+
+    assert.isDefined(word);
+
+    expect(word.bbox.y1 - word.bbox.y0).toBeGreaterThan(word.bbox.x1 - word.bbox.x0);
+  });
+
+  it("still gives a finite box for a run with no direction at all", () => {
+    const [word] = turned([0, 0, 0, 0, 100, 100]);
+
+    assert.isDefined(word);
+
+    expect(Object.values(word.bbox).every(Number.isFinite)).toBe(true);
+  });
+});

@@ -13,8 +13,10 @@ import { analyseUnits } from "../pipeline/analysis";
 import type { Redactor, StageProgress, WarningKey, WordInput } from "../pipeline/types";
 import { toArrayBuffer } from "../transport/zip";
 
+import { annotationSurface, isAnnotationSurface } from "./annotations";
 import { OffscreenCanvasFactory } from "./canvas-factory";
 import { NoFilterFactory } from "./filter-factory";
+import { paintsReadableImage } from "./page-images";
 import { textLayerWords } from "./text-layer";
 import type { MeasureText } from "./text-layer";
 
@@ -66,7 +68,7 @@ const openPdf = async (file: File) => {
 
   const opened = pdfjs.getDocument(documentOptions(new Uint8Array(source)));
 
-  return { loading: opened, pdf: await opened.promise, pdfLib };
+  return { loading: opened, ops: pdfjs.OPS, pdf: await opened.promise, pdfLib };
 };
 
 type OpenedPdf = Awaited<ReturnType<typeof openPdf>>;
@@ -79,12 +81,12 @@ type PdfViewport = ReturnType<PdfPage["getViewport"]>;
 
 const withPdf = async <T>(
   file: File,
-  work: (pdf: PdfDocument, pdfLib: OpenedPdf["pdfLib"]) => Promise<T>,
+  work: (pdf: PdfDocument, pdfLib: OpenedPdf["pdfLib"], ops: OpenedPdf["ops"]) => Promise<T>,
 ): Promise<T> => {
-  const { loading, pdf, pdfLib } = await openPdf(file);
+  const { loading, ops, pdf, pdfLib } = await openPdf(file);
 
   try {
-    return await work(pdf, pdfLib);
+    return await work(pdf, pdfLib, ops);
   } finally {
     try {
       await loading.destroy();
@@ -126,8 +128,16 @@ const render = async (page: PdfPage, viewport: PdfViewport) => {
   return canvas;
 };
 
+/* A page read once keeps the identity typed text has, a detection where it sits; a page with more
+   than one reading is a set of alternatives like a scan. */
+const pageOf = (readings: Array<PageSurface>) => {
+  const [only] = readings;
+
+  return readings.length === 1 && only !== undefined ? only : { readings };
+};
+
 const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
-  withPdf(file, async (pdf) => {
+  withPdf(file, async (pdf, _pdfLib, ops) => {
     onProgress("stage.reading");
 
     const warnings = new Set<WarningKey>();
@@ -146,6 +156,8 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
 
       const scanned = await withPage(pdf, number, async (proxy, viewport) => {
         const content = await proxy.getTextContent();
+        const noted = annotationSurface(await proxy.getAnnotations(), viewport);
+        const extras = noted === undefined ? [] : [noted];
 
         const layerText = content.items
           .map((item) => ("str" in item ? item.str : ""))
@@ -162,8 +174,15 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
           textLayerWords({ items: content.items, styles: content.styles, viewport }, measureText()),
         );
 
-        if (typed.length >= MIN_LAYER_WORDS) {
-          return { found: true, language: layerLanguage, page: surfaceOf(typed), readings: 1 };
+        const layered = typed.length >= MIN_LAYER_WORDS;
+
+        if (layered && !paintsReadableImage(await proxy.getOperatorList(), ops)) {
+          return {
+            found: true,
+            language: layerLanguage,
+            page: pageOf([surfaceOf(typed), ...extras]),
+            readings: 1 + extras.length,
+          };
         }
 
         onProgress("stage.rendering", done);
@@ -178,13 +197,18 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
           warnings.add("warning.lowConfidence");
         }
 
-        const scan = scanOf(reading);
+        /* The first reading says what stays visible. A full text layer is the better witness of
+           that; a thin one is not, but its words are still in the file and still have to be read,
+           or a page copied untouched carries them out unseen. */
+        const layer = typed.length === 0 ? [] : [surfaceOf(typed)];
+        const scan = scanOf(reading).readings;
+        const passes = layered ? [...layer, ...scan, ...extras] : [...scan, ...layer, ...extras];
 
         return {
-          found: reading.legibility !== "blank",
+          found: typed.length > 0 || reading.legibility !== "blank",
           language: layerLanguage ?? reading.language,
-          page: scan,
-          readings: scan.readings.length,
+          page: { readings: passes },
+          readings: passes.length,
         };
       });
 
@@ -259,7 +283,9 @@ const applyPdf: Redactor["apply"] = async ({ analysis, decisions, file, onProgre
 
       survived.push(...visible);
 
-      if (rects.length === 0 && (await copyPage(number))) {
+      /* A copied page keeps its annotations: the comment, the value typed into a field, the file
+         attached to it. Painting is the only way out that leaves them behind. */
+      if (rects.length === 0 && !readings.some(isAnnotationSurface) && (await copyPage(number))) {
         continue;
       }
 

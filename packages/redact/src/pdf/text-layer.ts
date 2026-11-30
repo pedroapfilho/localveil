@@ -1,4 +1,6 @@
-import type { WordInput } from "../pipeline/types";
+import type { Bbox, WordInput } from "../pipeline/types";
+
+type Point = readonly [x: number, y: number];
 
 type Matrix = readonly [number, number, number, number, number, number];
 
@@ -64,6 +66,12 @@ const compose = (outer: Matrix, inner: Matrix): Matrix => [
 
 type Setting = { measure: MeasureText; pageScale: number; style: LayerStyle };
 
+const directionOf = (x: number, y: number, fallback: Point): Point => {
+  const length = Math.hypot(x, y);
+
+  return length === 0 ? fallback : [x / length, y / length];
+};
+
 /* A run only reports its total width, so each word is placed by how much of the run's measured width
    the text before it takes, the way pdf.js lays out its own text layer. Spacing by character count
    drifts with a proportional font and leaves letters past the box. */
@@ -86,7 +94,35 @@ const wordsIn = (
   const offsetOf = (graphemes: number, text: string) =>
     measured > 0 ? (measure(text, style.fontFamily) / measured) * width : graphemes * per;
 
-  const baseline = placed[5];
+  /* A run advances along its own baseline and rises along its own up axis, and neither is the
+     canvas's once the page or the text is turned. The box is whatever upright rectangle holds the
+     word's four corners. */
+  const along = directionOf(placed[0], placed[1], [1, 0]);
+  const up = directionOf(placed[2], placed[3], [0, -1]);
+
+  const cornerAt = (advance: number, rise: number): Point => [
+    placed[4] + along[0] * advance + up[0] * height * rise,
+    placed[5] + along[1] * advance + up[1] * height * rise,
+  ];
+
+  const boxOf = (from: number, to: number): Bbox => {
+    const corners = [
+      cornerAt(from, style.ascent),
+      cornerAt(from, style.descent),
+      cornerAt(to, style.ascent),
+      cornerAt(to, style.descent),
+    ];
+
+    const xs = corners.map(([x]) => x);
+    const ys = corners.map(([, y]) => y);
+
+    return {
+      x0: Math.min(...xs),
+      x1: Math.max(...xs),
+      y0: Math.min(...ys),
+      y1: Math.max(...ys),
+    };
+  };
 
   const words: Array<WordInput> = [];
   let at = 0;
@@ -97,12 +133,10 @@ const wordsIn = (
 
     if (piece.trim().length > 0) {
       words.push({
-        bbox: {
-          x0: placed[4] + offsetOf(at, before) - per * BLEED,
-          x1: placed[4] + offsetOf(at + length, before + piece) + per * BLEED,
-          y0: baseline - height * style.ascent,
-          y1: baseline - height * style.descent,
-        },
+        bbox: boxOf(
+          offsetOf(at, before) - per * BLEED,
+          offsetOf(at + length, before + piece) + per * BLEED,
+        ),
         text: piece,
       });
     }
