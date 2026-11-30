@@ -1,8 +1,18 @@
 import type { Span } from "@repo/redact-core";
 
+const MOST_LABEL_WORDS = 3;
+
 const encloses = (outer: Span, inner: Span) => outer.start <= inner.start && outer.end >= inner.end;
 
 const digitsIn = (value: string) => /\d/v.test(value);
+
+const wordsIn = (value: string) => value.match(/[\p{Letter}\p{Number}]+/gv)?.length ?? 0;
+
+/* A model span is only its verified number plus a caption when what it adds is a few words in
+   front, "CPF:" or "Registro nº". Anything after the number, or a longer run before it, is the
+   rest of an address or a sentence and has to stay covered. */
+const isCaption = (before: string, after: string) =>
+  !digitsIn(before) && wordsIn(before) <= MOST_LABEL_WORDS && wordsIn(after) === 0;
 
 const tightenToVerified = (
   found: Array<Span>,
@@ -15,8 +25,7 @@ const tightenToVerified = (
         (exact) =>
           exact.label === span.label &&
           encloses(span, exact) &&
-          !digitsIn(text.slice(span.start, exact.start)) &&
-          !digitsIn(text.slice(exact.end, span.end)),
+          isCaption(text.slice(span.start, exact.start), text.slice(exact.end, span.end)),
       ),
   ),
   ...verified,

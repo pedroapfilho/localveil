@@ -58,6 +58,32 @@ describe("patternSpans", () => {
     expect(covered("card 4111 1111 1111 1111 exp")).toEqual(["4111 1111 1111 1111"]);
   });
 
+  it("finds an IBAN that a bank code follows", () => {
+    expect(covered("IBAN GB82 WEST 1234 5698 7654 32 BIC: ABCDGB2L")).toEqual([
+      "GB82 WEST 1234 5698 7654 32",
+    ]);
+  });
+
+  it("finds a card number that its expiry follows", () => {
+    expect(covered("card 4111 1111 1111 1111 12/29")).toEqual(["4111 1111 1111 1111"]);
+  });
+
+  it("finds a card number that its security code follows", () => {
+    expect(covered("card 4111 1111 1111 1111 123")).toEqual(["4111 1111 1111 1111"]);
+  });
+
+  it("still leaves a card-length number alone when no shorter run passes Luhn either", () => {
+    expect(covered("ref 4111 1111 1111 1112 12")).toEqual([]);
+  });
+
+  it("reads a long run with no address in it without stalling", () => {
+    const started = performance.now();
+
+    expect(patternSpans("a".repeat(200_000))).toEqual([]);
+    expect(patternSpans(`x@${"a.".repeat(100_000)}`)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it("finds a phone number that carries separators", () => {
     expect(covered("call 555-0181 now")).toEqual(["555-0181"]);
   });

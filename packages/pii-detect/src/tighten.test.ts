@@ -44,6 +44,36 @@ describe("tightenToVerified", () => {
     expect(kept([span(0, 12, 0.9)], [VERIFIED])).toHaveLength(2);
   });
 
+  it("keeps a model address that runs on past the street the pattern verified", () => {
+    const text = "Av. Exemplo, 1000 - Bairro Falso, Cidade Teste";
+
+    expect(
+      kept(
+        [span(0, text.length, 0.9, "private_address")],
+        [span(0, 17, 1, "private_address")],
+        text,
+      ),
+    ).toContain(text);
+  });
+
+  it("keeps a model address that says more than a caption before the verified part", () => {
+    const text = "Sítio Falso, Zona Rural, CEP 00000-000";
+
+    expect(
+      kept(
+        [span(0, text.length, 0.9, "private_address")],
+        [span(29, 38, 1, "private_address")],
+        text,
+      ),
+    ).toContain(text);
+  });
+
+  it("still drops a model span that adds a three-word caption", () => {
+    const text = "Registro Geral nº 12.345.678-9";
+
+    expect(kept([span(0, text.length, 0.9)], [span(18, 30, 1)], text)).toEqual(["12.345.678-9"]);
+  });
+
   it("returns nothing when nothing was found", () => {
     expect(tightenToVerified([], [], TEXT)).toEqual([]);
   });

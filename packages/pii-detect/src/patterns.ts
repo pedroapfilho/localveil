@@ -4,6 +4,7 @@ import { absorbNested } from "@repo/redact-core";
 type Pattern = {
   label: PiiLabel;
   matcher: RegExp;
+  trimsTail?: boolean;
   verify?: (value: string) => boolean;
 };
 
@@ -150,7 +151,8 @@ const STREET_ADDRESS = new RegExp(
 const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "private_email",
-    matcher: /[\p{Letter}\p{Number}._%+\-]+@[\p{Letter}\p{Number}.\-]+\.\p{Letter}{2,}/giv,
+    matcher:
+      /[\p{Letter}\p{Number}._%+\-]{1,64}@[\p{Letter}\p{Number}.\-]{1,253}\.\p{Letter}{2,}/giv,
   },
   {
     label: "account_number",
@@ -165,6 +167,7 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "account_number",
     matcher: /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b/gv,
+    trimsTail: true,
     verify: isIban,
   },
   {
@@ -175,6 +178,7 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "account_number",
     matcher: /\b(?:\d[ \-]?){12,18}\d\b/gv,
+    trimsTail: true,
     verify: luhn,
   },
   {
@@ -209,21 +213,49 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   },
 ];
 
+/* A greedy match runs on into whatever follows the number, "BIC" after an IBAN or an expiry after
+   a card, and the whole then fails its arithmetic. Dropping one trailing group at a time finds the
+   number that was there. */
+const verifiedEnd = (
+  text: string,
+  start: number,
+  end: number,
+  { trimsTail, verify }: Pattern,
+): number | undefined => {
+  if (verify === undefined) {
+    return end;
+  }
+
+  for (let stop = end; stop > start; stop = text.lastIndexOf(" ", stop - 1)) {
+    const candidate = text.slice(start, stop).trimEnd();
+
+    if (verify(candidate)) {
+      return start + candidate.length;
+    }
+
+    if (trimsTail !== true) {
+      return undefined;
+    }
+  }
+
+  return undefined;
+};
+
 const patternSpans = (text: string): Array<Span> => {
   const found: Array<Span> = [];
 
-  for (const { label, matcher, verify } of PATTERNS) {
-    for (const match of text.matchAll(matcher)) {
-      const [start, end] = match.indices?.groups?.value ?? [
+  for (const pattern of PATTERNS) {
+    for (const match of text.matchAll(pattern.matcher)) {
+      const [start, matched] = match.indices?.groups?.value ?? [
         match.index,
         match.index + match[0].length,
       ];
 
-      if (verify !== undefined && !verify(text.slice(start, end))) {
-        continue;
-      }
+      const end = verifiedEnd(text, start, matched, pattern);
 
-      found.push({ end, label, score: 1, start });
+      if (end !== undefined) {
+        found.push({ end, label: pattern.label, score: 1, start });
+      }
     }
   }
 
