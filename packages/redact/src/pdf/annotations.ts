@@ -100,13 +100,19 @@ const wordsOf = (annotation: unknown, viewport: AnnotationViewport): Array<WordI
   );
 };
 
-/* A link and a popup draw nothing of their own, so a page that carries only those still looks the
-   same once its annotations are off it and can be copied. Anything else, a stamp or a filled field,
-   is part of what the page shows. */
+const hasAppearance = (annotation: unknown) =>
+  typeof annotation === "object" &&
+  annotation !== null &&
+  "hasAppearance" in annotation &&
+  annotation.hasAppearance === true;
+
+/* A popup draws nothing and a link usually draws nothing, so a page that carries only those still
+   looks the same once its annotations are off it and can be copied. Anything else, a stamp or a
+   filled field, is part of what the page shows. */
 const isDrawn = (annotation: unknown) => {
   const subtype = subtypeOf(annotation);
 
-  return subtype !== "Link" && subtype !== "Popup";
+  return subtype === "Link" ? hasAppearance(annotation) : subtype !== "Popup";
 };
 
 const annotationSurface = (

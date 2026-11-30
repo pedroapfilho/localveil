@@ -32,6 +32,8 @@ const UNSTYLED: LayerStyle = { ascent: 1, descent: 0, fontFamily: "sans-serif" }
 
 const BLEED = 0.5;
 
+const HEADING_BAND = 15;
+
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const countGraphemes = (value: string) => [...GRAPHEMES.segment(value)].length;
@@ -73,6 +75,13 @@ const compose = (outer: Matrix, inner: Matrix): Matrix => [
   outer[1] * inner[4] + outer[3] * inner[5] + outer[5],
 ];
 
+const boundsOf = (points: ReadonlyArray<Point>): Bbox => {
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+};
+
 type Setting = { measure: MeasureText; pageScale: number; style: LayerStyle };
 
 const directionOf = (x: number, y: number, fallback: Point): Point => {
@@ -111,35 +120,27 @@ const wordsIn = (
     placed[5] + along[1] * advance + up[1] * height * rise,
   ];
 
-  const boxOf = (from: number, to: number): Bbox => {
-    const corners = [
-      cornerAt(from, style.ascent),
-      cornerAt(from, style.descent),
-      cornerAt(to, style.ascent),
-      cornerAt(to, style.descent),
-    ];
+  const cornersOf = (from: number, to: number): Array<Point> => [
+    cornerAt(from, style.ascent),
+    cornerAt(from, style.descent),
+    cornerAt(to, style.ascent),
+    cornerAt(to, style.descent),
+  ];
 
-    const xs = corners.map(([x]) => x);
-    const ys = corners.map(([, y]) => y);
+  /* Runs within a band of headings share one pair of axes, the band's own. A scan whose lines each
+     tilt a fraction of a degree, or a run slanted into italics, then sits on the same lines as the
+     text beside it. */
+  const heading =
+    Math.round((Math.atan2(along[1], along[0]) * 180) / Math.PI / HEADING_BAND) * HEADING_BAND;
 
-    return {
-      x0: Math.min(...xs),
-      x1: Math.max(...xs),
-      y0: Math.min(...ys),
-      y1: Math.max(...ys),
-    };
-  };
+  const turn = (heading * Math.PI) / 180;
+  const across: Point = [Math.cos(turn), Math.sin(turn)];
+  const down: Point = [-Math.sin(turn), Math.cos(turn)];
 
-  const heading = Math.round((Math.atan2(along[1], along[0]) * 180) / Math.PI);
-  const startAlong = placed[4] * along[0] + placed[5] * along[1];
-  const startDown = -(placed[4] * up[0] + placed[5] * up[1]);
-
-  const frameOf = (from: number, to: number): Bbox => ({
-    x0: startAlong + from,
-    x1: startAlong + to,
-    y0: startDown - height * style.ascent,
-    y1: startDown - height * style.descent,
-  });
+  const framed = ([x, y]: Point): Point => [
+    x * across[0] + y * across[1],
+    x * down[0] + y * down[1],
+  ];
 
   const words: Array<LayerWord> = [];
   let at = 0;
@@ -152,7 +153,14 @@ const wordsIn = (
       const from = offsetOf(at, before) - per * BLEED;
       const to = offsetOf(at + length, before + piece) + per * BLEED;
 
-      words.push({ bbox: boxOf(from, to), frame: frameOf(from, to), heading, text: piece });
+      const corners = cornersOf(from, to);
+
+      words.push({
+        bbox: boundsOf(corners),
+        frame: boundsOf(corners.map(framed)),
+        heading,
+        text: piece,
+      });
     }
 
     at += length;

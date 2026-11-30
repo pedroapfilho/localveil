@@ -457,6 +457,54 @@ describe("a redacted PDF, read back from its own bytes", () => {
     expect(await holdsTheName(bytes)).toBe(false);
   });
 
+  it("carries nothing of a painted page out through an article thread that runs on from it", async () => {
+    const { bytes } = await redacted(
+      "threaded.pdf",
+      await pdfOf(named, (sheet, font) => {
+        filler(sheet, font);
+
+        const { context } = sheet.doc;
+        const bead = context.register(context.obj({ P: sheet.doc.getPage(0).ref, Type: "Bead" }));
+
+        sheet.node.set(PDFName.of("B"), context.obj([bead]));
+      }),
+    );
+
+    expect(await textOf(bytes, 2)).toContain(FILLER[0]);
+    expect(await holdsTheName(bytes)).toBe(false);
+  });
+
+  it("leaves behind a script a page would have run on opening", async () => {
+    const { bytes } = await redacted(
+      "opening.pdf",
+      await pdfOf((sheet, font) => {
+        filler(sheet, font);
+
+        const { context } = sheet.doc;
+
+        const script = context.obj({ JS: PDFString.of(`app.alert("${NAME}")`), S: "JavaScript" });
+
+        sheet.node.set(PDFName.of("AA"), context.obj({ O: script }));
+      }),
+    );
+
+    expect(await holdsTheName(bytes)).toBe(false);
+  });
+
+  it("reads a name in order when its words are slanted into italics", async () => {
+    const { bytes, redactionCount } = await redacted(
+      "slanted.pdf",
+      await pdfOf((sheet, font) => {
+        filler(sheet, font);
+        sheet.drawText("Maria", { font, size: SIZE, x: 72, y: 600, ySkew: degrees(12) });
+        sheet.drawText("Souza", { font, size: SIZE, x: 104, y: 600, ySkew: degrees(12) });
+      }),
+    );
+
+    expect(redactionCount).toBe(1);
+    expect(await textOf(bytes, 1)).not.toContain("Maria");
+  });
+
   it("leaves behind a script a link would have run", async () => {
     const { bytes } = await redacted("script.pdf", await pdfOf(linked(toScript)));
 

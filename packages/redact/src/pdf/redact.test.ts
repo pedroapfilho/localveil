@@ -396,8 +396,30 @@ describe("a page that carries annotations", () => {
 
     await run();
 
-    expect(state.stripped).toEqual(["0:Annots", "1:Annots"]);
+    expect(state.stripped).toContain("0:Annots");
+    expect(state.stripped).toContain("1:Annots");
+    expect(state.stripped).toContain("1:B");
     expect(events.indexOf("copy")).toBeGreaterThan(-1);
+  });
+});
+
+describe("a typed page with a link on it", () => {
+  const LINK = { rect: [0, 0, 20, 20], subtype: "Link", url: "https://example.com/terms" };
+
+  it("keeps each place a name sits a decision of its own", async () => {
+    state.layerTransform = TYPED;
+
+    state.pages = [
+      {
+        ...page("Fatura para Ana Lima em Recife com telefone e conta e data assinada por Ana Lima"),
+        annotations: [LINK],
+      },
+    ];
+
+    const { detections } = await analyse(naming("Ana Lima"));
+
+    expect(detections).toHaveLength(2);
+    expect(new Set(detections.map((detection) => detection.id)).size).toBe(2);
   });
 });
 

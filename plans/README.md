@@ -110,6 +110,9 @@ Real, checked against the code, and waiting for a decision or their own plan:
 - **No error boundary or unload guard** in the web app; every progress tick re-renders every row;
   `aria-live` wraps the whole job list; several pt and es plurals are wrong for a count of one.
 - **No LICENSE or SECURITY.md** in a public repo.
+- **A copied page keeps every resource it names**, drawn or not. A form or image listed in the
+  page's resources that its content never paints still travels with a copied page. Dropping those
+  means reading the content stream for the names it uses.
 - **Vertical writing mode** (some CJK fonts) still gets a box about one character wide. Reading
   order for turned text was fixed after review: it is worked out in the run's own axes.
 - **A garbled text layer** (wrong character map) is trusted as text. See plan 011's notes.

@@ -82,6 +82,12 @@ describe("annotationSurface", () => {
     expect(surface({ rect: [10, 20, 30, 40], subtype: "Link" })).toBeUndefined();
   });
 
+  it("holds back a page whose link is drawn with an appearance of its own", () => {
+    const read = surface({ hasAppearance: true, rect: [10, 20, 30, 40], subtype: "Link" });
+
+    expect(read === undefined ? false : drawsAnnotations(read)).toBe(true);
+  });
+
   it("reads where a link goes without holding its page back from being copied", () => {
     const read = surface({
       rect: [10, 20, 30, 40],

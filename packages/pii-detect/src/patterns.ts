@@ -4,6 +4,7 @@ import { absorbNested } from "@repo/redact-core";
 type Pattern = {
   label: PiiLabel;
   matcher: RegExp;
+  registered?: (value: string) => string | undefined;
   trimmedTo?: (value: string) => boolean;
   verify?: (value: string) => boolean;
 };
@@ -92,23 +93,46 @@ const IBAN_LENGTHS = new Map(
   Object.entries({
     15: "NO",
     16: "BE",
-    18: "DK FI NL",
-    19: "SI",
-    20: "AT EE LT LU",
+    18: "DK FI FO GL NL",
+    19: "MK SI",
+    20: "AT BA EE KZ LT LU XK",
     21: "CH HR LI LV",
-    22: "BG DE GB IE",
-    23: "AE GI",
-    24: "AD CZ ES RO SE SK",
+    22: "BG BH CR DE GB GE IE ME RS VA",
+    23: "AE GI IL IQ",
+    24: "AD CZ ES MD PK RO SA SE SK TN VG",
     25: "PT",
     26: "IS TR",
     27: "FR GR IT MC SM",
-    28: "CY HU PL",
-    29: "BR",
+    28: "AL AZ BY CY DO GT HU LB PL",
+    29: "BR EG PS QA UA",
+    30: "JO KW MU",
     31: "MT",
   }).flatMap(([length, countries]) =>
     countries.split(" ").map((country): [string, number] => [country, Number(length)]),
   ),
 );
+
+/* The run cut to its country's length, for an IBAN with more written straight after it and no
+   space to cut at. */
+const registeredIban = (value: string) => {
+  const length = IBAN_LENGTHS.get(value.slice(0, 2));
+
+  if (length === undefined) {
+    return undefined;
+  }
+
+  let kept = 0;
+
+  for (let at = 0; at < value.length; at += 1) {
+    kept += value[at] === " " ? 0 : 1;
+
+    if (kept === length) {
+      return value.slice(0, at + 1);
+    }
+  }
+
+  return undefined;
+};
 
 const isIban = (value: string) => {
   const compact = value.replaceAll(/\s/gv, "").toUpperCase();
@@ -189,7 +213,7 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "private_email",
     matcher:
-      /(?<![\p{Letter}\p{Number}._%+\-])[\p{Letter}\p{Number}._%+\-]{1,64}@[\p{Letter}\p{Number}.\-]{1,253}\.\p{Letter}{2,}/giv,
+      /(?<![\p{Letter}\p{Number}._%+\-])[\p{Letter}\p{Number}._%+\-]+@[\p{Letter}\p{Number}.\-]+\.\p{Letter}{2,}/giv,
   },
   {
     label: "account_number",
@@ -204,6 +228,7 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "account_number",
     matcher: /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b/gv,
+    registered: registeredIban,
     trimmedTo: (value) => value.replaceAll(" ", "").length >= SHORTEST_IBAN,
     verify: isIban,
   },
@@ -254,11 +279,27 @@ const PATTERNS: ReadonlyArray<Pattern> = [
    a card, and the whole then fails its arithmetic. Dropping one trailing group at a time finds the
    number that was there. A shorter run is one more chance for a random number to pass, so only a
    shape the pattern names is taken on the second try. */
+const shorterThan = (
+  whole: string,
+  trimmedTo: (value: string) => boolean,
+  verify: (value: string) => boolean,
+) => {
+  for (let cut = whole.lastIndexOf(" "); cut > 0; cut = whole.lastIndexOf(" ", cut - 1)) {
+    const candidate = whole.slice(0, cut).trimEnd();
+
+    if (trimmedTo(candidate) && verify(candidate)) {
+      return candidate;
+    }
+  }
+
+  return undefined;
+};
+
 const verifiedEnd = (
   text: string,
   start: number,
   end: number,
-  { trimmedTo, verify }: Pattern,
+  { registered, trimmedTo, verify }: Pattern,
 ): number | undefined => {
   const whole = text.slice(start, end);
 
@@ -270,15 +311,10 @@ const verifiedEnd = (
     return undefined;
   }
 
-  for (let cut = whole.lastIndexOf(" "); cut > 0; cut = whole.lastIndexOf(" ", cut - 1)) {
-    const candidate = whole.slice(0, cut).trimEnd();
+  const exact = registered?.(whole);
+  const kept = exact !== undefined && verify(exact) ? exact : shorterThan(whole, trimmedTo, verify);
 
-    if (trimmedTo(candidate) && verify(candidate)) {
-      return start + candidate.length;
-    }
-  }
-
-  return undefined;
+  return kept === undefined ? undefined : start + kept.length;
 };
 
 const spansOf = (text: string, pattern: Pattern): Array<Span> => {

@@ -94,8 +94,27 @@ describe("patternSpans", () => {
     expect(covered("serial 0000 0000 0000 0000 123")).toEqual([]);
   });
 
-  it("leaves an address with too long a name before the @ to the model, never half covered", () => {
-    expect(covered(`${"a".repeat(70)}@example.com`)).toEqual([]);
+  it("covers an address whole however long the name before the @ runs", () => {
+    const address = `${"a".repeat(70)}@example.com`;
+
+    expect(covered(address)).toEqual([address]);
+  });
+
+  it("finds an address that follows an ellipsis", () => {
+    const address = `${"a".repeat(64)}@example.com`;
+
+    expect(covered(`...${address}`)).toEqual([`...${address}`]);
+  });
+
+  it("finds an IBAN with more written straight after it", () => {
+    expect(covered("GB82WEST12345698765432GB29NN")).toEqual(["GB82WEST12345698765432"]);
+  });
+
+  it("knows how long an IBAN from outside Europe is", () => {
+    expect(covered("SA03 8000 0000 6080 1016 7519 GB39 NWBK 3112 3124 0012 48")).toEqual([
+      "SA03 8000 0000 6080 1016 7519",
+      "GB39 NWBK 3112 3124 0012 48",
+    ]);
   });
 
   it("still leaves a card-length number alone when no shorter run passes Luhn either", () => {

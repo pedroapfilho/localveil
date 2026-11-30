@@ -24,6 +24,8 @@ const SCALE = 2;
 
 const MIN_LAYER_WORDS = 12;
 
+const CARRIED_ALONG = ["Annots", "AA", "B", "Metadata", "PieceInfo", "Thumb"];
+
 let parserInstalled: Promise<void> | undefined;
 
 const measureText = (): MeasureText => {
@@ -128,12 +130,12 @@ const render = async (page: PdfPage, viewport: PdfViewport) => {
   return canvas;
 };
 
-/* A page read once keeps the identity typed text has, a detection where it sits; a page with more
-   than one reading is a set of alternatives like a scan. */
+/* A text layer and what the page's annotations say are different things on one page, not two
+   passes over the same words, so a detection in either stays a decision of its own. */
 const pageOf = (readings: Array<PageSurface>) => {
   const [only] = readings;
 
-  return readings.length === 1 && only !== undefined ? only : { readings };
+  return readings.length === 1 && only !== undefined ? only : { placed: true, readings };
 };
 
 /* The first reading says what stays visible. A full text layer is the better witness of that; a
@@ -150,7 +152,7 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
     onProgress("stage.reading");
 
     const warnings = new Set<WarningKey>();
-    const pages: Array<PageSurface | { readings: Array<PageSurface> }> = [];
+    const pages: Array<PageSurface | { placed?: boolean; readings: Array<PageSurface> }> = [];
 
     let language: DocumentLanguage | undefined;
     let anyText = false;
@@ -251,14 +253,18 @@ const applyPdf: Redactor["apply"] = async ({ analysis, decisions, file, onProgre
     const warnings = new Set<WarningKey>();
     const survived: Array<WordInput> = [];
 
-    /* A copy takes everything its page points at, and an annotation can point at another page, a
-       script or a file. They come off the source before anything is copied, because taking them
-       off the copy leaves what they pointed at in the output with nothing referring to it. */
+    /* A copy takes everything its page points at, and a page points at more than what it draws:
+       annotations, a script to run when it opens, the thread of an article that runs on to another
+       page, its own metadata and thumbnail. They come off the source before anything is copied,
+       because taking them off the copy leaves what they pointed at in the output with nothing
+       referring to it. */
     const withoutAnnotations = async (bytes: ArrayBuffer) => {
       const source = await pdfLib.PDFDocument.load(bytes);
 
       for (const sheet of source.getPages()) {
-        sheet.node.delete(pdfLib.PDFName.of("Annots"));
+        for (const key of CARRIED_ALONG) {
+          sheet.node.delete(pdfLib.PDFName.of(key));
+        }
       }
 
       return source;
