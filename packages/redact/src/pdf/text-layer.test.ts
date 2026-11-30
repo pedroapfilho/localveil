@@ -221,4 +221,23 @@ describe("inFrameOrder", () => {
       ),
     ).toEqual(["Ana", "Lima", "DRAFT"]);
   });
+
+  it("keeps words together that head nearly the same way, wherever the line between them falls", () => {
+    expect(
+      read(
+        { height: 10, str: "Ana", transform: [9.92, 1.29, -1.29, 9.92, 20, 100], width: 30 },
+        { height: 10, str: "Lima", transform: [9.91, 1.32, -1.32, 9.91, 60, 105], width: 40 },
+        { height: 10, str: "below", transform: [10, 0, 0, 10, 20, 60], width: 50 },
+      ),
+    ).toEqual(["Ana", "Lima", "below"]);
+  });
+
+  it("keeps words together that head either side of straight back", () => {
+    expect(
+      read(
+        { height: 10, str: "Ana", transform: [-10, 0.17, -0.17, -10, 100, 100], width: 30 },
+        { height: 10, str: "Lima", transform: [-10, -0.17, 0.17, -10, 60, 100], width: 40 },
+      ),
+    ).toEqual(["Ana", "Lima"]);
+  });
 });

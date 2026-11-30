@@ -10,7 +10,7 @@ import type { PageSurface } from "../page/page-surface";
 import { contextOf, coverUnit, paint, scanOf, surfaceOf, surfaceUnits } from "../page/page-surface";
 import { inReadingOrder } from "../page/reading-order";
 import { analyseUnits } from "../pipeline/analysis";
-import type { Redactor, StageProgress, WarningKey, WordInput } from "../pipeline/types";
+import type { Bbox, Redactor, StageProgress, WarningKey, WordInput } from "../pipeline/types";
 import { toArrayBuffer } from "../transport/zip";
 
 import { annotationSurface, drawsAnnotations } from "./annotations";
@@ -24,7 +24,7 @@ const SCALE = 2;
 
 const MIN_LAYER_WORDS = 12;
 
-const CARRIED_ALONG = ["Annots", "AA", "B", "Metadata", "PieceInfo", "Thumb"];
+const CARRIED_ALONG = ["Annots", "AA", "AF", "B", "Metadata", "PieceInfo", "Thumb"];
 
 let parserInstalled: Promise<void> | undefined;
 
@@ -138,13 +138,28 @@ const pageOf = (readings: Array<PageSurface>) => {
   return readings.length === 1 && only !== undefined ? only : { placed: true, readings };
 };
 
-/* The first reading says what stays visible. A full text layer is the better witness of that; a
-   thin one is not, but its words are still in the file and still have to be read, or a page copied
-   untouched carries them out unseen. */
+const overlap = (left: Bbox, right: Bbox) =>
+  left.x0 < right.x1 && left.x1 > right.x0 && left.y0 < right.y1 && left.y1 > right.y0;
+
+/* The first reading says what stays visible. A full text layer is the better witness of that, and
+   a recogniser asked to read its page as well is only wanted for what the layer does not hold, a
+   picture's text: the words it reads over the layer's own are the same words a second time. A thin
+   layer is no witness, but its words are still in the file and still have to be read, or a page
+   copied untouched carries them out unseen. */
 const readingsOf = (typed: ReadonlyArray<WordInput>, scan: ReadonlyArray<PageSurface>) => {
   const layer = typed.length === 0 ? [] : [surfaceOf(typed)];
 
-  return typed.length >= MIN_LAYER_WORDS ? [...layer, ...scan] : [...scan, ...layer];
+  if (typed.length < MIN_LAYER_WORDS) {
+    return [...scan, ...layer];
+  }
+
+  const beside = scan.flatMap(({ words }) => {
+    const apart = words.filter((word) => !typed.some((own) => overlap(own.bbox, word.bbox)));
+
+    return apart.length === 0 ? [] : [surfaceOf(apart)];
+  });
+
+  return [...layer, ...beside];
 };
 
 const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
@@ -214,7 +229,7 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
         return {
           found: typed.length > 0 || reading.legibility !== "blank",
           language: layerLanguage ?? reading.language,
-          page: { readings: passes },
+          page: { placed: layered, readings: passes },
           readings: passes.length,
         };
       });

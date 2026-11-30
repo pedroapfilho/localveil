@@ -22,9 +22,9 @@ type Layer = {
 
 type MeasureText = (text: string, fontFamily: string) => number;
 
-/* `frame` is the same box in the run's own axes, where its text reads left to right whatever way
-   the page or the run is turned. Reading order is worked out there; paint uses `bbox`. */
-type LayerWord = WordInput & { frame: Bbox; heading: number };
+/* `bbox` is where the word is painted. Its corners and the way its run heads are kept so reading
+   order can be worked out on axes the text reads left to right along, whatever way it is turned. */
+type LayerWord = WordInput & { corners: ReadonlyArray<Point>; heading: number };
 
 type Order = (words: ReadonlyArray<WordInput>) => Array<WordInput>;
 
@@ -32,7 +32,7 @@ const UNSTYLED: LayerStyle = { ascent: 1, descent: 0, fontFamily: "sans-serif" }
 
 const BLEED = 0.5;
 
-const HEADING_BAND = 15;
+const SAME_HEADING = 15;
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -127,20 +127,7 @@ const wordsIn = (
     cornerAt(to, style.descent),
   ];
 
-  /* Runs within a band of headings share one pair of axes, the band's own. A scan whose lines each
-     tilt a fraction of a degree, or a run slanted into italics, then sits on the same lines as the
-     text beside it. */
-  const heading =
-    Math.round((Math.atan2(along[1], along[0]) * 180) / Math.PI / HEADING_BAND) * HEADING_BAND;
-
-  const turn = (heading * Math.PI) / 180;
-  const across: Point = [Math.cos(turn), Math.sin(turn)];
-  const down: Point = [-Math.sin(turn), Math.cos(turn)];
-
-  const framed = ([x, y]: Point): Point => [
-    x * across[0] + y * across[1],
-    x * down[0] + y * down[1],
-  ];
+  const heading = (Math.atan2(along[1], along[0]) * 180) / Math.PI;
 
   const words: Array<LayerWord> = [];
   let at = 0;
@@ -155,12 +142,7 @@ const wordsIn = (
 
       const corners = cornersOf(from, to);
 
-      words.push({
-        bbox: boundsOf(corners),
-        frame: boundsOf(corners.map(framed)),
-        heading,
-        text: piece,
-      });
+      words.push({ bbox: boundsOf(corners), corners, heading, text: piece });
     }
 
     at += length;
@@ -197,23 +179,77 @@ const textLayerWords = (
   });
 };
 
-const orderedIn = (words: ReadonlyArray<LayerWord>, order: Order): Array<WordInput> => {
+const orderedOn = (
+  words: ReadonlyArray<LayerWord>,
+  heading: number,
+  order: Order,
+): Array<WordInput> => {
+  const turn = (heading * Math.PI) / 180;
+  const across: Point = [Math.cos(turn), Math.sin(turn)];
+  const down: Point = [-Math.sin(turn), Math.cos(turn)];
+
+  const framed = ([x, y]: Point): Point => [
+    x * across[0] + y * across[1],
+    x * down[0] + y * down[1],
+  ];
+
   const placedBy = new Map<WordInput, WordInput>(
-    words.map(({ bbox, frame, text }) => [
-      { bbox: frame, text },
+    words.map(({ bbox, corners, text }) => [
+      { bbox: boundsOf(corners.map(framed)), text },
       { bbox, text },
     ]),
   );
 
-  return order([...placedBy.keys()]).flatMap((framed) => placedBy.get(framed) ?? []);
+  return order([...placedBy.keys()]).flatMap((placed) => placedBy.get(placed) ?? []);
 };
 
-/* Frames turned different ways share no axes, so a slanted watermark is never sorted in among the
-   body it lies across: each heading is read on its own, the one with the most words first. */
-const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<WordInput> =>
-  [...Map.groupBy(words, (word) => word.heading).values()]
+/* Headings run round a circle, so the widest empty stretch of it is the one place no group of
+   like-headed words can straddle. Counting on from its far side puts 179 and -179 degrees side by
+   side. */
+const unwound = (words: ReadonlyArray<LayerWord>): Array<LayerWord> => {
+  const sorted = words.toSorted((left, right) => left.heading - right.heading);
+  let start = 0;
+  let widest = 0;
+
+  for (const [at, word] of sorted.entries()) {
+    const previous = sorted.at(at - 1);
+    const gap = previous === undefined ? 0 : (word.heading - previous.heading + 360) % 360;
+
+    if (gap > widest) {
+      widest = gap;
+      start = at;
+    }
+  }
+
+  return [...sorted.slice(start), ...sorted.slice(0, start)];
+};
+
+/* Words heading nearly the same way are read together on one pair of axes, the heading of the word
+   in the middle of them, so a scan whose lines each tilt a little and a run slanted into italics
+   sit on the same lines as the text beside them. Words heading another way share no axes with
+   those, so a slanted watermark is read on its own, after the body it lies across. */
+const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<WordInput> => {
+  const groups: Array<Array<LayerWord>> = [];
+
+  for (const word of unwound(words)) {
+    const group = groups.at(-1);
+    const [first] = group ?? [];
+
+    if (
+      group === undefined ||
+      first === undefined ||
+      (word.heading - first.heading + 360) % 360 > SAME_HEADING
+    ) {
+      groups.push([word]);
+    } else {
+      group.push(word);
+    }
+  }
+
+  return groups
     .toSorted((left, right) => right.length - left.length)
-    .flatMap((group) => orderedIn(group, order));
+    .flatMap((group) => orderedOn(group, group[Math.floor(group.length / 2)]?.heading ?? 0, order));
+};
 
 export { inFrameOrder, textLayerWords };
 

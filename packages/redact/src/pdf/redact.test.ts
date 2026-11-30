@@ -729,6 +729,20 @@ describe("a typed page that also paints a picture", () => {
     expect(state.drawn[0]).not.toContain("Titular");
   });
 
+  it("keeps each place a name sits in its text a decision of its own", async () => {
+    state.pages = [
+      {
+        images: [[1600, 500]],
+        layer: "Fatura para Ana Lima em Recife com telefone e conta e data assinada por Ana Lima",
+        scanned: ["Titular"],
+      },
+    ];
+
+    const { detections } = await analyse(naming("Ana Lima"));
+
+    expect(new Set(detections.map((detection) => detection.id)).size).toBe(2);
+  });
+
   it("is left to its text layer when the picture is too small to hold a line of text", async () => {
     state.pages = [pictured([[60, 40]], ["Titular", "Ana", "Lima"])];
 

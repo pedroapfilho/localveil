@@ -234,6 +234,13 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   },
   {
     label: "account_number",
+    matcher: /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}/gv,
+    registered: registeredIban,
+    trimmedTo: () => false,
+    verify: isIban,
+  },
+  {
+    label: "account_number",
     matcher: /\b[XYZ]?\d{7,8}[\-\s]?[A-Z]\b/gv,
     verify: isSpanishId,
   },

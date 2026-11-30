@@ -110,6 +110,10 @@ describe("patternSpans", () => {
     expect(covered("GB82WEST12345698765432GB29NN")).toEqual(["GB82WEST12345698765432"]);
   });
 
+  it("finds an IBAN with a word written straight after it", () => {
+    expect(covered("GB82WEST12345698765432reference")).toEqual(["GB82WEST12345698765432"]);
+  });
+
   it("knows how long an IBAN from outside Europe is", () => {
     expect(covered("SA03 8000 0000 6080 1016 7519 GB39 NWBK 3112 3124 0012 48")).toEqual([
       "SA03 8000 0000 6080 1016 7519",

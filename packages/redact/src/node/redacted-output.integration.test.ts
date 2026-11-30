@@ -491,6 +491,20 @@ describe("a redacted PDF, read back from its own bytes", () => {
     expect(await holdsTheName(bytes)).toBe(false);
   });
 
+  it("reads a name in order when its two words tilt a shade differently", async () => {
+    const { bytes, redactionCount } = await redacted(
+      "tilted.pdf",
+      await pdfOf((sheet, font) => {
+        filler(sheet, font);
+        sheet.drawText("Maria", { font, rotate: degrees(7.4), size: SIZE, x: 72, y: 600 });
+        sheet.drawText("Souza", { font, rotate: degrees(7.6), size: SIZE, x: 104, y: 604 });
+      }),
+    );
+
+    expect(redactionCount).toBe(1);
+    expect(await textOf(bytes, 1)).not.toContain("Maria");
+  });
+
   it("reads a name in order when its words are slanted into italics", async () => {
     const { bytes, redactionCount } = await redacted(
       "slanted.pdf",
