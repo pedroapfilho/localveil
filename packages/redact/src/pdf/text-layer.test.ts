@@ -1,6 +1,8 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { textLayerWords } from "./text-layer";
+import { inReadingOrder } from "../page/reading-order";
+
+import { inFrameOrder, textLayerWords } from "./text-layer";
 import type { MeasureText } from "./text-layer";
 
 const VIEWPORT = { transform: [2, 0, 0, -2, 0, 400] };
@@ -186,5 +188,37 @@ describe("a run that does not run left to right", () => {
     assert.isDefined(word);
 
     expect(Object.values(word.bbox).every(Number.isFinite)).toBe(true);
+  });
+});
+
+type Run = { height: number; str: string; transform: Array<number>; width: number };
+
+const read = (...items: Array<Run>) =>
+  inFrameOrder(
+    textLayerWords({ items, styles: STYLES, viewport: VIEWPORT }, byCharacter),
+    inReadingOrder,
+  ).map((word) => word.text);
+
+describe("inFrameOrder", () => {
+  it("reads upside-down text from its own left to its own right", () => {
+    expect(
+      read({ height: 10, str: "Ana Lima", transform: [-10, 0, 0, -10, 100, 100], width: 80 }),
+    ).toEqual(["Ana", "Lima"]);
+  });
+
+  it("reads text on end from its own left to its own right", () => {
+    expect(
+      read({ height: 10, str: "Ana Lima", transform: [0, 10, -10, 0, 100, 100], width: 80 }),
+    ).toEqual(["Ana", "Lima"]);
+  });
+
+  it("keeps a slanted word out from between two upright ones it lies across", () => {
+    expect(
+      read(
+        { height: 10, str: "Ana", transform: [10, 0, 0, 10, 20, 100], width: 30 },
+        { height: 10, str: "DRAFT", transform: [7, -7, 7, 7, 55, 100], width: 20 },
+        { height: 10, str: "Lima", transform: [10, 0, 0, 10, 60, 100], width: 40 },
+      ),
+    ).toEqual(["Ana", "Lima", "DRAFT"]);
   });
 });

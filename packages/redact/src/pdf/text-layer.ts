@@ -24,7 +24,7 @@ type MeasureText = (text: string, fontFamily: string) => number;
 
 /* `frame` is the same box in the run's own axes, where its text reads left to right whatever way
    the page or the run is turned. Reading order is worked out there; paint uses `bbox`. */
-type LayerWord = WordInput & { frame: Bbox };
+type LayerWord = WordInput & { frame: Bbox; heading: number };
 
 type Order = (words: ReadonlyArray<WordInput>) => Array<WordInput>;
 
@@ -130,6 +130,7 @@ const wordsIn = (
     };
   };
 
+  const heading = Math.round((Math.atan2(along[1], along[0]) * 180) / Math.PI);
   const startAlong = placed[4] * along[0] + placed[5] * along[1];
   const startDown = -(placed[4] * up[0] + placed[5] * up[1]);
 
@@ -151,7 +152,7 @@ const wordsIn = (
       const from = offsetOf(at, before) - per * BLEED;
       const to = offsetOf(at + length, before + piece) + per * BLEED;
 
-      words.push({ bbox: boxOf(from, to), frame: frameOf(from, to), text: piece });
+      words.push({ bbox: boxOf(from, to), frame: frameOf(from, to), heading, text: piece });
     }
 
     at += length;
@@ -188,7 +189,7 @@ const textLayerWords = (
   });
 };
 
-const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<WordInput> => {
+const orderedIn = (words: ReadonlyArray<LayerWord>, order: Order): Array<WordInput> => {
   const placedBy = new Map<WordInput, WordInput>(
     words.map(({ bbox, frame, text }) => [
       { bbox: frame, text },
@@ -198,6 +199,13 @@ const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<Word
 
   return order([...placedBy.keys()]).flatMap((framed) => placedBy.get(framed) ?? []);
 };
+
+/* Frames turned different ways share no axes, so a slanted watermark is never sorted in among the
+   body it lies across: each heading is read on its own, the one with the most words first. */
+const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<WordInput> =>
+  [...Map.groupBy(words, (word) => word.heading).values()]
+    .toSorted((left, right) => right.length - left.length)
+    .flatMap((group) => orderedIn(group, order));
 
 export { inFrameOrder, textLayerWords };
 

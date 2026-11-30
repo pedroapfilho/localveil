@@ -42,7 +42,6 @@ const TYPED = [2, 0, 0, -2, 0, 400];
 const OPS = vi.hoisted(() => ({
   paintImageMaskXObject: 83,
   paintImageXObject: 85,
-  paintImageXObjectRepeat: 88,
   paintInlineImageXObject: 86,
 }));
 
@@ -138,23 +137,23 @@ vi.mock("pdf-lib", () => ({
           };
         },
         copyPages: (_from: PDFDocument, indices: Array<number>) =>
-          Promise.resolve(
-            indices.map((index) => ({
-              index,
-              node: {
-                delete: (key: string) => {
-                  state.stripped.push(`${String(index)}:${key}`);
-                },
-              },
-            })),
-          ),
+          Promise.resolve(indices.map((index) => ({ index }))),
         embedFont: () => Promise.resolve({}),
         embedPng: () => Promise.resolve({}),
         save: () => Promise.resolve(new Uint8Array([37, 80, 68, 70])),
       }),
     load: () =>
       state.sourceOpens
-        ? Promise.resolve({})
+        ? Promise.resolve({
+            getPages: () =>
+              state.pages.map((_page, index) => ({
+                node: {
+                  delete: (key: string) => {
+                    state.stripped.push(`${String(index)}:${key}`);
+                  },
+                },
+              })),
+          })
         : Promise.reject(new Error("This PDF is encrypted and cannot be reopened")),
   },
   PDFName: { of: (name: string) => name },
@@ -392,12 +391,13 @@ describe("a page that carries annotations", () => {
     expect(state.copied).toEqual([0]);
   });
 
-  it("has its annotations taken off whenever it is copied", async () => {
-    state.pages = [page("Invoice total due")];
+  it("has every page's annotations taken off the source before any page is copied", async () => {
+    state.pages = [page("Invoice total due"), page("Thank you")];
 
     await run();
 
-    expect(state.stripped).toEqual(["0:Annots"]);
+    expect(state.stripped).toEqual(["0:Annots", "1:Annots"]);
+    expect(events.indexOf("copy")).toBeGreaterThan(-1);
   });
 });
 

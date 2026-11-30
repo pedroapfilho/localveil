@@ -5,7 +5,6 @@ import { MIN_IMAGE_PIXELS, paintsReadableImage } from "./page-images";
 const OPS = {
   paintImageMaskXObject: 83,
   paintImageXObject: 85,
-  paintImageXObjectRepeat: 88,
   paintInlineImageXObject: 86,
 };
 
@@ -29,10 +28,6 @@ describe("paintsReadableImage", () => {
         [OPS.paintImageXObject, ["strip", MIN_IMAGE_PIXELS / 2, 1]],
       ),
     ).toBe(true);
-  });
-
-  it("is true for a repeated picture, whose size it is not told", () => {
-    expect(painting([OPS.paintImageXObjectRepeat, ["img", 1, 1, [0, 0]]])).toBe(true);
   });
 
   it("is true for a picture large enough to hold a scanned card", () => {

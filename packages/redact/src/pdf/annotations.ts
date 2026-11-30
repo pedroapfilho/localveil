@@ -2,7 +2,7 @@ import type { PageSurface } from "../page/page-surface";
 import { surfaceOf } from "../page/page-surface";
 import type { Bbox, WordInput } from "../pipeline/types";
 
-type AnnotationSurface = PageSurface & { annotations: true };
+type AnnotationSurface = PageSurface & { drawn: boolean };
 
 type AnnotationViewport = { convertToViewportPoint: (x: number, y: number) => Array<unknown> };
 
@@ -100,27 +100,25 @@ const wordsOf = (annotation: unknown, viewport: AnnotationViewport): Array<WordI
   );
 };
 
-/* A link that says nothing and a popup draw nothing of their own, so a page that carries only
-   those can still be copied once its annotations are taken off it. Anything else, a stamp or a
-   filled field, is part of what the page shows and only survives in a picture of the page. */
-const drawsOrSays = (annotation: unknown, viewport: AnnotationViewport) => {
+/* A link and a popup draw nothing of their own, so a page that carries only those still looks the
+   same once its annotations are off it and can be copied. Anything else, a stamp or a filled field,
+   is part of what the page shows. */
+const isDrawn = (annotation: unknown) => {
   const subtype = subtypeOf(annotation);
 
-  return (subtype !== "Link" && subtype !== "Popup") || wordsOf(annotation, viewport).length > 0;
+  return subtype !== "Link" && subtype !== "Popup";
 };
 
 const annotationSurface = (
   annotations: ReadonlyArray<unknown>,
   viewport: AnnotationViewport,
-): AnnotationSurface | undefined =>
-  annotations.some((annotation) => drawsOrSays(annotation, viewport))
-    ? {
-        ...surfaceOf(annotations.flatMap((annotation) => wordsOf(annotation, viewport))),
-        annotations: true,
-      }
-    : undefined;
+): AnnotationSurface | undefined => {
+  const words = annotations.flatMap((annotation) => wordsOf(annotation, viewport));
+  const drawn = annotations.some(isDrawn);
 
-const isAnnotationSurface = (reading: PageSurface) =>
-  "annotations" in reading && reading.annotations === true;
+  return drawn || words.length > 0 ? { ...surfaceOf(words), drawn } : undefined;
+};
 
-export { annotationSurface, isAnnotationSurface };
+const drawsAnnotations = (reading: PageSurface) => "drawn" in reading && reading.drawn === true;
+
+export { annotationSurface, drawsAnnotations };

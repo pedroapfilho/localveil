@@ -5,7 +5,16 @@ import path from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import type { Detect } from "@repo/redact-core";
 import type { PDFFont, PDFPage } from "pdf-lib";
-import { degrees, PDFDocument, PDFName, PDFString, rgb, StandardFonts } from "pdf-lib";
+import {
+  decodePDFRawStream,
+  degrees,
+  PDFDocument,
+  PDFName,
+  PDFRawStream,
+  PDFString,
+  rgb,
+  StandardFonts,
+} from "pdf-lib";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { documentOptions } from "../pdf/index";
@@ -175,17 +184,31 @@ const textOf = async (bytes: Uint8Array, number: number) => {
   return content.items.map((item) => ("str" in item ? item.str : "")).join(" ");
 };
 
-const linked: Draw = (sheet, font) => {
-  filler(sheet, font);
+const linked =
+  (target: (sheet: PDFPage) => object = () => ({})): Draw =>
+  (sheet, font) => {
+    filler(sheet, font);
 
-  const { context } = sheet.doc;
+    const { context } = sheet.doc;
 
-  const link = context.register(
-    context.obj({ Border: [0, 0, 0], Rect: [72, 695, 200, 712], Subtype: "Link", Type: "Annot" }),
-  );
+    const link = context.register(
+      context.obj({
+        Border: [0, 0, 0],
+        Rect: [72, 695, 200, 712],
+        Subtype: "Link",
+        Type: "Annot",
+        ...target(sheet),
+      }),
+    );
 
-  sheet.node.set(PDFName.of("Annots"), context.obj([link]));
-};
+    sheet.node.set(PDFName.of("Annots"), context.obj([link]));
+  };
+
+const toFirstPage = (sheet: PDFPage) => ({ Dest: [sheet.doc.getPage(0).ref, "Fit"] });
+
+const toScript = (sheet: PDFPage) => ({
+  A: sheet.doc.context.obj({ JS: PDFString.of(`app.alert("${NAME}")`), S: "JavaScript" }),
+});
 
 const withChoices =
   (...choices: Array<string>): Draw =>
@@ -207,6 +230,30 @@ const annotationEntriesOf = async (bytes: Uint8Array) => {
   return document
     .getPages()
     .reduce((total, sheet) => total + (sheet.node.Annots()?.size() ?? 0), 0);
+};
+
+const hexOf = (text: string) => Buffer.from(text, "latin1").toString("hex");
+
+/* Every object the file holds, with its streams unpacked, whether or not a page still points at it:
+   what a copy drags along sits in the file with nothing referring to it. */
+const everythingIn = async (bytes: Uint8Array) => {
+  const document = await PDFDocument.load(bytes);
+
+  return document.context
+    .enumerateIndirectObjects()
+    .map(([, held]) =>
+      held instanceof PDFRawStream
+        ? `${held.dict.toString()} ${new TextDecoder("latin1").decode(decodePDFRawStream(held).decode())}`
+        : held.toString(),
+    )
+    .join("\n");
+};
+
+const holdsTheName = async (bytes: Uint8Array) => {
+  const held = await everythingIn(bytes);
+  const everything = held.toLowerCase();
+
+  return everything.includes(NAME.toLowerCase()) || everything.includes(hexOf("Maria"));
 };
 
 const annotationsOf = async (bytes: Uint8Array, number: number) => {
@@ -359,6 +406,7 @@ describe("a redacted PDF, read back from its own bytes", () => {
     expect(lightPixelsIn(await pixelsOf(bytes, 1), box)).toBe(0);
     expect(await annotationsOf(bytes, 1)).toEqual([]);
     expect(await annotationEntriesOf(bytes)).toBe(0);
+    expect(await holdsTheName(bytes)).toBe(false);
   });
 
   it("leaves no comment behind when the detector tagged what it says", async () => {
@@ -370,6 +418,7 @@ describe("a redacted PDF, read back from its own bytes", () => {
     expect(redactionCount).toBe(1);
     expect(await annotationsOf(bytes, 1)).toEqual([]);
     expect(await annotationEntriesOf(bytes)).toBe(0);
+    expect(await holdsTheName(bytes)).toBe(false);
   });
 
   it("leaves no comment behind when the detector tagged nothing on the page", async () => {
@@ -391,13 +440,55 @@ describe("a redacted PDF, read back from its own bytes", () => {
 
     expect(await annotationsOf(bytes, 1)).toEqual([]);
     expect(await annotationEntriesOf(bytes)).toBe(0);
+    expect(await holdsTheName(bytes)).toBe(false);
   });
 
   it("copies a page whose only annotation is a link that says nothing, without the link", async () => {
-    const { bytes } = await redacted("linked.pdf", await pdfOf(linked));
+    const { bytes } = await redacted("linked.pdf", await pdfOf(linked()));
 
     expect(await textOf(bytes, 1)).toContain(FILLER[0]);
     expect(await annotationEntriesOf(bytes)).toBe(0);
+  });
+
+  it("carries nothing of a painted page out through a link that points at it", async () => {
+    const { bytes } = await redacted("pointing.pdf", await pdfOf(named, linked(toFirstPage)));
+
+    expect(await textOf(bytes, 2)).toContain(FILLER[0]);
+    expect(await holdsTheName(bytes)).toBe(false);
+  });
+
+  it("leaves behind a script a link would have run", async () => {
+    const { bytes } = await redacted("script.pdf", await pdfOf(linked(toScript)));
+
+    expect(await holdsTheName(bytes)).toBe(false);
+  });
+
+  it("copies a page whose links only open addresses", async () => {
+    const { bytes } = await redacted(
+      "web-link.pdf",
+      await pdfOf(
+        linked((sheet) => ({
+          A: sheet.doc.context.obj({ S: "URI", URI: PDFString.of("https://example.com/terms") }),
+        })),
+      ),
+    );
+
+    expect(await textOf(bytes, 1)).toContain(FILLER[0]);
+    expect(await annotationEntriesOf(bytes)).toBe(0);
+  });
+
+  it("reads upright text in order when a slanted watermark lies across the page", async () => {
+    const { bytes, redactionCount } = await redacted(
+      "watermark.pdf",
+      await pdfOf((sheet, font) => {
+        filler(sheet, font);
+        sheet.drawText(NAME, { font, size: SIZE, x: 350, y: 582 });
+        sheet.drawText("DRAFT", { font, rotate: degrees(-45), size: 40, x: 119, y: 376 });
+      }),
+    );
+
+    expect(redactionCount).toBe(1);
+    expect(await textOf(bytes, 1)).not.toContain("Maria");
   });
 
   it("paints out a list that offers a name among its options", async () => {

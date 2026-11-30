@@ -86,8 +86,37 @@ const isUsualCard = (value: string) => {
 
 const SHORTEST_IBAN = 15;
 
+/* The registered length for each country, because one IBAN run into the next still passes mod 97
+   about once in a hundred. A country not listed here is taken on its arithmetic alone. */
+const IBAN_LENGTHS = new Map(
+  Object.entries({
+    15: "NO",
+    16: "BE",
+    18: "DK FI NL",
+    19: "SI",
+    20: "AT EE LT LU",
+    21: "CH HR LI LV",
+    22: "BG DE GB IE",
+    23: "AE GI",
+    24: "AD CZ ES RO SE SK",
+    25: "PT",
+    26: "IS TR",
+    27: "FR GR IT MC SM",
+    28: "CY HU PL",
+    29: "BR",
+    31: "MT",
+  }).flatMap(([length, countries]) =>
+    countries.split(" ").map((country): [string, number] => [country, Number(length)]),
+  ),
+);
+
 const isIban = (value: string) => {
   const compact = value.replaceAll(/\s/gv, "").toUpperCase();
+
+  if ((IBAN_LENGTHS.get(compact.slice(0, 2)) ?? compact.length) !== compact.length) {
+    return false;
+  }
+
   const rotated = compact.slice(4) + compact.slice(0, 4);
   let remainder = 0;
 

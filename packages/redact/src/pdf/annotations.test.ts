@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { annotationSurface, isAnnotationSurface } from "./annotations";
+import { annotationSurface, drawsAnnotations } from "./annotations";
 
 const VIEWPORT = { convertToViewportPoint: (x: number, y: number) => [x * 2, 400 - y * 2] };
 
@@ -82,11 +82,22 @@ describe("annotationSurface", () => {
     expect(surface({ rect: [10, 20, 30, 40], subtype: "Link" })).toBeUndefined();
   });
 
+  it("reads where a link goes without holding its page back from being copied", () => {
+    const read = surface({
+      rect: [10, 20, 30, 40],
+      subtype: "Link",
+      url: "mailto:ana@example.com",
+    });
+
+    expect(read?.text).toBe("mailto:ana@example.com");
+    expect(read === undefined ? true : drawsAnnotations(read)).toBe(false);
+  });
+
   it("still marks a page whose annotations say nothing, so it is never copied", () => {
     const read = surface({ rect: [10, 20, 30, 40], subtype: "Square" });
 
     expect(read?.text).toBe("");
-    expect(read === undefined ? false : isAnnotationSurface(read)).toBe(true);
+    expect(read === undefined ? false : drawsAnnotations(read)).toBe(true);
   });
 
   it("skips an annotation with no rectangle to paint", () => {
@@ -98,8 +109,8 @@ describe("annotationSurface", () => {
   });
 });
 
-describe("isAnnotationSurface", () => {
+describe("drawsAnnotations", () => {
   it("is false for a reading of the page itself", () => {
-    expect(isAnnotationSurface({ text: "Ana", words: [] })).toBe(false);
+    expect(drawsAnnotations({ text: "Ana", words: [] })).toBe(false);
   });
 });

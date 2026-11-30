@@ -1,7 +1,6 @@
 type ImageOps = {
   paintImageMaskXObject: number;
   paintImageXObject: number;
-  paintImageXObjectRepeat: number;
   paintInlineImageXObject: number;
 };
 
@@ -34,8 +33,7 @@ const pixelsOf = (args: unknown) => {
 
 /* Pictures adding up to this much can hold a line of readable text, a scanned card or a
    screenshot, that the page's own text layer knows nothing about. They are added up because a scan
-   is often stored in strips. A repeated picture reports where it is drawn, not how big it is, so
-   it counts as enough on its own. */
+   is often stored in strips. */
 const paintsReadableImage = ({ argsArray, fnArray }: OperatorList, ops: ImageOps) => {
   const sized = new Set([
     ops.paintImageMaskXObject,
@@ -43,15 +41,10 @@ const paintsReadableImage = ({ argsArray, fnArray }: OperatorList, ops: ImageOps
     ops.paintInlineImageXObject,
   ]);
 
-  let pixels = 0;
-
-  for (const [at, fn] of fnArray.entries()) {
-    if (fn === ops.paintImageXObjectRepeat) {
-      return true;
-    }
-
-    pixels += sized.has(fn) ? pixelsOf(argsArray[at]) : 0;
-  }
+  const pixels = fnArray.reduce(
+    (total, fn, at) => total + (sized.has(fn) ? pixelsOf(argsArray[at]) : 0),
+    0,
+  );
 
   return pixels >= MIN_IMAGE_PIXELS;
 };

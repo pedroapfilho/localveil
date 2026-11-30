@@ -13,7 +13,7 @@ import { analyseUnits } from "../pipeline/analysis";
 import type { Redactor, StageProgress, WarningKey, WordInput } from "../pipeline/types";
 import { toArrayBuffer } from "../transport/zip";
 
-import { annotationSurface, isAnnotationSurface } from "./annotations";
+import { annotationSurface, drawsAnnotations } from "./annotations";
 import { OffscreenCanvasFactory } from "./canvas-factory";
 import { NoFilterFactory } from "./filter-factory";
 import { paintsReadableImage } from "./page-images";
@@ -251,6 +251,19 @@ const applyPdf: Redactor["apply"] = async ({ analysis, decisions, file, onProgre
     const warnings = new Set<WarningKey>();
     const survived: Array<WordInput> = [];
 
+    /* A copy takes everything its page points at, and an annotation can point at another page, a
+       script or a file. They come off the source before anything is copied, because taking them
+       off the copy leaves what they pointed at in the output with nothing referring to it. */
+    const withoutAnnotations = async (bytes: ArrayBuffer) => {
+      const source = await pdfLib.PDFDocument.load(bytes);
+
+      for (const sheet of source.getPages()) {
+        sheet.node.delete(pdfLib.PDFName.of("Annots"));
+      }
+
+      return source;
+    };
+
     let original: Promise<PDFDocument> | undefined;
     let copying = true;
 
@@ -260,14 +273,10 @@ const applyPdf: Redactor["apply"] = async ({ analysis, decisions, file, onProgre
       }
 
       try {
-        const from = await (original ??= file
-          .arrayBuffer()
-          .then((bytes) => pdfLib.PDFDocument.load(bytes)));
+        const from = await (original ??= file.arrayBuffer().then(withoutAnnotations));
 
         const [copied] = await out.copyPages(from, [number - 1]);
 
-        // pdf.js does not report every annotation it finds, and a copy would carry those out.
-        copied?.node.delete(pdfLib.PDFName.of("Annots"));
         out.addPage(copied);
 
         return true;
@@ -290,9 +299,8 @@ const applyPdf: Redactor["apply"] = async ({ analysis, decisions, file, onProgre
 
       survived.push(...visible);
 
-      /* A copied page keeps its annotations: the comment, the value typed into a field, the file
-         attached to it. Painting is the only way out that leaves them behind. */
-      if (rects.length === 0 && !readings.some(isAnnotationSurface) && (await copyPage(number))) {
+      // What a field or a stamp shows is drawn by its annotation, so only a picture of the page keeps it.
+      if (rects.length === 0 && !readings.some(drawsAnnotations) && (await copyPage(number))) {
         continue;
       }
 

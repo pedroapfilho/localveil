@@ -79,6 +79,13 @@ describe("patternSpans", () => {
     ]);
   });
 
+  it("does not let one IBAN run on into the next when the pair still passes mod 97", () => {
+    expect(covered("GB82 WEST 1234 5698 7654 32 GB93 NWBK 6016 1331 0057 19")).toEqual([
+      "GB82 WEST 1234 5698 7654 32",
+      "GB93 NWBK 6016 1331 0057 19",
+    ]);
+  });
+
   it("does not take a shorter run for a card unless it is as long as a card usually is", () => {
     expect(covered("ref 1000000000009 99")).toEqual([]);
   });
