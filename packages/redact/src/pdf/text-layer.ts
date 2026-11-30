@@ -22,9 +22,12 @@ type Layer = {
 
 type MeasureText = (text: string, fontFamily: string) => number;
 
-/* `bbox` is where the word is painted. Its corners and the way its run heads are kept so reading
-   order can be worked out on axes the text reads left to right along, whatever way it is turned. */
-type LayerWord = WordInput & { corners: ReadonlyArray<Point>; heading: number };
+/* `bbox` is where the word is painted. `line` is where it sits along its own run, kept with the
+   way the run heads so reading order can be worked out on axes the text reads left to right along,
+   whatever way it is turned. */
+type Line = { bottom: number; from: number; origin: Point; to: number; top: number };
+
+type LayerWord = WordInput & { heading: number; line: Line };
 
 type Order = (words: ReadonlyArray<WordInput>) => Array<WordInput>;
 
@@ -32,7 +35,7 @@ const UNSTYLED: LayerStyle = { ascent: 1, descent: 0, fontFamily: "sans-serif" }
 
 const BLEED = 0.5;
 
-const SAME_HEADING = 5;
+const SAME_HEADING = 40;
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -129,6 +132,12 @@ const wordsIn = (
 
   const heading = (Math.atan2(along[1], along[0]) * 180) / Math.PI;
 
+  const line = {
+    bottom: height * style.descent,
+    origin: [placed[4], placed[5]] satisfies Point,
+    top: height * style.ascent,
+  };
+
   const words: Array<LayerWord> = [];
   let at = 0;
   let before = "";
@@ -140,9 +149,12 @@ const wordsIn = (
       const from = offsetOf(at, before) - per * BLEED;
       const to = offsetOf(at + length, before + piece) + per * BLEED;
 
-      const corners = cornersOf(from, to);
-
-      words.push({ bbox: boundsOf(corners), corners, heading, text: piece });
+      words.push({
+        bbox: boundsOf(cornersOf(from, to)),
+        heading,
+        line: { ...line, from, to },
+        text: piece,
+      });
     }
 
     at += length;
@@ -179,6 +191,9 @@ const textLayerWords = (
   });
 };
 
+/* Every word of a group is laid along the group's axis from where its run starts, as if the run
+   lay exactly along it. A word tilted a few degrees off its neighbours then keeps its place in
+   their line, where its own leaning box would drop it onto the line above or below. */
 const orderedOn = (
   words: ReadonlyArray<LayerWord>,
   heading: number,
@@ -188,16 +203,24 @@ const orderedOn = (
   const across: Point = [Math.cos(turn), Math.sin(turn)];
   const down: Point = [-Math.sin(turn), Math.cos(turn)];
 
-  const framed = ([x, y]: Point): Point => [
-    x * across[0] + y * across[1],
-    x * down[0] + y * down[1],
-  ];
-
   const placedBy = new Map<WordInput, WordInput>(
-    words.map(({ bbox, corners, text }) => [
-      { bbox: boundsOf(corners.map(framed)), text },
-      { bbox, text },
-    ]),
+    words.map(({ bbox, line, text }) => {
+      const along = line.origin[0] * across[0] + line.origin[1] * across[1];
+      const below = line.origin[0] * down[0] + line.origin[1] * down[1];
+
+      return [
+        {
+          bbox: {
+            x0: along + line.from,
+            x1: along + line.to,
+            y0: below - line.top,
+            y1: below - line.bottom,
+          },
+          text,
+        },
+        { bbox, text },
+      ];
+    }),
   );
 
   return order([...placedBy.keys()]).flatMap((placed) => placedBy.get(placed) ?? []);
@@ -224,11 +247,10 @@ const unwound = (words: ReadonlyArray<LayerWord>): Array<LayerWord> => {
   return [...sorted.slice(start), ...sorted.slice(0, start)];
 };
 
-/* Words are read together while each heads nearly the same way as the one before it, measured
-   neighbour to neighbour so no fixed line can fall between two words of one name. They share one
-   pair of axes, the heading of the word in the middle of them, so a scan whose lines each tilt a little and a run slanted into italics
-   sit on the same lines as the text beside them. Words heading another way share no axes with
-   those, so a slanted watermark is read on its own, after the body it lies across. */
+/* Words are read together while each heads within forty degrees of the one before it, measured
+   neighbour to neighbour so no fixed line can fall between two words of one name. Only text turned
+   well away from the rest, a watermark across the page or a caption up its side, is read apart,
+   after the body it lies across. */
 const inFrameOrder = (words: ReadonlyArray<LayerWord>, order: Order): Array<WordInput> => {
   const groups: Array<Array<LayerWord>> = [];
 

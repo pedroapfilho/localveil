@@ -744,6 +744,26 @@ describe("a typed page that also paints a picture", () => {
     expect(redactionCount).toBe(1);
   });
 
+  it("takes what the recogniser read over its own text as the same decisions, not new ones", async () => {
+    const layer =
+      "Fatura para Ana Lima em Recife com telefone e conta e data assinada por Ana Lima";
+
+    state.pages = [
+      {
+        images: [[1600, 500]],
+        layer,
+        layout: layer.split(" ").map((_word, at): [number, number] => [at * 20, 190]),
+        scanned: layer.split(" "),
+      },
+    ];
+
+    const { detections, units } = await analyse(naming("Ana Lima"));
+    const marked = units.flat().flatMap((reading) => reading.marks.map((mark) => mark.id));
+
+    expect(detections).toHaveLength(2);
+    expect(new Set(marked)).toEqual(new Set(detections.map((detection) => detection.id)));
+  });
+
   it("keeps each place a name sits in its text a decision of its own", async () => {
     state.pages = [
       {

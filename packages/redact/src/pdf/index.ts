@@ -7,10 +7,18 @@ import { StandardFontFactory } from "#standard-fonts";
 import { languageOf } from "../ocr/languages";
 import type { ReadText } from "../ocr/read-text";
 import type { PageSurface } from "../page/page-surface";
-import { contextOf, coverUnit, paint, scanOf, surfaceOf, surfaceUnits } from "../page/page-surface";
+import {
+  contextOf,
+  coverUnit,
+  paint,
+  rectsFor,
+  scanOf,
+  surfaceOf,
+  surfaceUnits,
+} from "../page/page-surface";
 import { inReadingOrder } from "../page/reading-order";
 import { analyseUnits } from "../pipeline/analysis";
-import type { Bbox, Redactor, StageProgress, WarningKey, WordInput } from "../pipeline/types";
+import type { Mark, Rect, Redactor, StageProgress, WarningKey, WordInput } from "../pipeline/types";
 import { toArrayBuffer } from "../transport/zip";
 
 import { annotationSurface, drawsAnnotations } from "./annotations";
@@ -138,30 +146,62 @@ const pageOf = (readings: Array<PageSurface>) => {
   return readings.length === 1 && only !== undefined ? only : { placed: true, readings };
 };
 
-const overlap = (left: Bbox, right: Bbox) =>
-  left.x0 < right.x1 && left.x1 > right.x0 && left.y0 < right.y1 && left.y1 > right.y0;
-
-const sameWord = (own: WordInput, read: WordInput) =>
-  overlap(own.bbox, read.bbox) && own.text.toLowerCase() === read.text.toLowerCase();
-
 /* The first reading says what stays visible, and a full text layer is the better witness of that.
-   A recogniser asked to read such a page too is wanted for what the layer does not say: a word it
-   reads where the layer has the same word is that word twice. A thin layer is no witness, but its
-   words are still in the file and have to be read, or a copied page carries them out unseen. */
+   A thin layer is no witness, but its words are still in the file and have to be read, or a copied
+   page carries them out unseen. */
 const readingsOf = (typed: ReadonlyArray<WordInput>, scan: ReadonlyArray<PageSurface>) => {
   const layer = typed.length === 0 ? [] : [surfaceOf(typed)];
 
-  if (typed.length < MIN_LAYER_WORDS) {
-    return [...scan, ...layer];
+  return typed.length >= MIN_LAYER_WORDS ? [...layer, ...scan] : [...scan, ...layer];
+};
+
+type Read = PageSurface & { marks: Array<Mark> };
+
+const touching = (left: ReadonlyArray<Rect>, right: ReadonlyArray<Rect>) =>
+  left.some((one) =>
+    right.some(
+      (other) =>
+        one.x < other.x + other.width &&
+        one.x + one.width > other.x &&
+        one.y < other.y + other.height &&
+        one.y + one.height > other.y,
+    ),
+  );
+
+/* A recogniser reading a page that has its own text layer reads that text a second time. What it
+   found where the layer found the same kind of thing is the layer's detection again and takes its
+   decision; what it found anywhere else, in a picture, stays a decision of its own. */
+const sharedDecisions = (
+  pages: ReadonlyArray<object>,
+  units: ReadonlyArray<ReadonlyArray<Read>>,
+) => {
+  const shared = new Map<string, string>();
+
+  for (const [at, [layer, ...rest]] of units.entries()) {
+    const page = pages[at];
+
+    if (layer === undefined || page === undefined || !("placed" in page) || page.placed !== true) {
+      continue;
+    }
+
+    const own = layer.marks.map((mark) => ({ mark, rects: rectsFor(layer, [mark]) }));
+
+    for (const reading of rest.filter((entry) => !("drawn" in entry))) {
+      for (const mark of reading.marks) {
+        const rects = rectsFor(reading, [mark]);
+
+        const twin = own.find(
+          (entry) => entry.mark.label === mark.label && touching(entry.rects, rects),
+        );
+
+        if (twin !== undefined) {
+          shared.set(mark.id, twin.mark.id);
+        }
+      }
+    }
   }
 
-  const beside = scan.flatMap(({ words }) => {
-    const apart = words.filter((word) => !typed.some((own) => sameWord(own, word)));
-
-    return apart.length === 0 ? [] : [surfaceOf(apart)];
-  });
-
-  return [...layer, ...beside];
+  return shared;
 };
 
 const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
@@ -383,7 +423,18 @@ const createPdfRedactor = (read: ReadText): Redactor => ({
       units: pages,
     });
 
-    return { detections, units, warnings: [...warnings] };
+    const shared = sharedDecisions(pages, units);
+
+    return {
+      detections: detections.filter((detection) => !shared.has(detection.id)),
+      units: units.map((unit) =>
+        unit.map((reading) => ({
+          ...reading,
+          marks: reading.marks.map((mark) => ({ ...mark, id: shared.get(mark.id) ?? mark.id })),
+        })),
+      ),
+      warnings: [...warnings],
+    };
   },
   apply: applyPdf,
 });

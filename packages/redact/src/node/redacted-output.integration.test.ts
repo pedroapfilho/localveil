@@ -521,6 +521,39 @@ describe("a redacted PDF, read back from its own bytes", () => {
     expect(await textOf(bytes, 1)).not.toContain("Maria");
   });
 
+  it.each([
+    [0, 6, 0],
+    [0, 8, 0],
+    [0, 20, 0],
+    [14.9, 15.1, 4],
+  ])(
+    "reads a name in order when its words head %f and %f degrees between level lines",
+    async (first, second, lift) => {
+      const file = path.join(directory, `headings-${String(first)}-${String(second)}.pdf`);
+
+      const source = await pdfOf((sheet, font) => {
+        filler(sheet, font);
+        sheet.drawText("Maria", { font, rotate: degrees(first), size: SIZE, x: 72, y: 600 });
+        sheet.drawText("Souza", {
+          font,
+          rotate: degrees(second),
+          size: SIZE,
+          x: 106,
+          y: 600 + lift,
+        });
+        sheet.drawText("today", { font, size: SIZE, x: 150, y: 600 });
+        sheet.drawText("A line that sits below the name.", { font, size: SIZE, x: 72, y: 560 });
+      });
+
+      await writeFile(file, source);
+
+      const { bytes, redactionCount } = await redactPath(file, tagging, () => undefined);
+
+      expect(redactionCount).toBe(1);
+      expect(await textOf(bytes, 1)).not.toContain("Maria");
+    },
+  );
+
   it("reads a name in order when its words are slanted into italics", async () => {
     const { bytes, redactionCount } = await redacted(
       "slanted.pdf",
