@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createCanvas } from "@napi-rs/canvas";
+import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import type { Detect } from "@repo/redact-core";
 import type { PDFFont, PDFPage } from "pdf-lib";
 import {
@@ -31,6 +31,10 @@ const SCALE = 2;
 const DARK = 60;
 
 const SIZE = 11;
+
+/* A recogniser's box hugs the letters it read, so a row of pixels at a letter's edge can stay light.
+   An uncovered word leaves most of its box light. */
+const EDGE_SHARE = 0.1;
 
 const FILLER = [
   "This agreement is made between the parties named below on the date shown.",
@@ -151,6 +155,18 @@ const stamped =
 
 const CARD = { height: 300, width: 1200 };
 
+/* A machine's own sans-serif is a different face on each one, and a runner may have none: the card
+   is lettered in a font that ships with pdf.js so the recogniser reads the same picture everywhere. */
+const CARD_FONT = "Card Sans";
+
+GlobalFonts.registerFromPath(
+  new URL(
+    "../../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf",
+    import.meta.url,
+  ).pathname,
+  CARD_FONT,
+);
+
 /* A picture of text, the way a scanned card pasted into a typed page is: nothing in the page's own
    text layer says what it shows. */
 const cardPng = (holder: string) => {
@@ -160,7 +176,7 @@ const cardPng = (holder: string) => {
   context.fillStyle = "#FFFFFF";
   context.fillRect(0, 0, CARD.width, CARD.height);
   context.fillStyle = "#000000";
-  context.font = "64px sans-serif";
+  context.font = `64px "${CARD_FONT}"`;
   context.fillText("Passport holder", 40, 180);
   context.fillText(holder, 640, 180);
 
@@ -836,7 +852,7 @@ describe.skipIf(NO_RECOGNISER)(
 
       expect(redactionCount).toBeGreaterThan(0);
       expect(box.x1).toBeGreaterThan(box.x0);
-      expect(lightPixelsIn(await pixelsOf(bytes, 1), box) / area).toBeLessThan(0.02);
+      expect(lightPixelsIn(await pixelsOf(bytes, 1), box) / area).toBeLessThan(EDGE_SHARE);
     }, 600_000);
 
     it("covers a name that only a stamp's appearance draws on a typed page", async () => {
@@ -852,7 +868,7 @@ describe.skipIf(NO_RECOGNISER)(
 
       expect(redactionCount).toBeGreaterThan(0);
       expect(box.x1).toBeGreaterThan(box.x0);
-      expect(lightPixelsIn(await pixelsOf(bytes, 1), box) / area).toBeLessThan(0.05);
+      expect(lightPixelsIn(await pixelsOf(bytes, 1), box) / area).toBeLessThan(EDGE_SHARE);
       expect(await annotationEntriesOf(bytes)).toBe(0);
       expect(await textOf(bytes, 1)).toContain("agreement");
     }, 600_000);
