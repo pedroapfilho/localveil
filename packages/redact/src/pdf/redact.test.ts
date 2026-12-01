@@ -11,6 +11,8 @@ import type { FileStageKey } from "../pipeline/stages";
 import type { StageProgress } from "../pipeline/types";
 
 type FakePage = {
+  annotations?: Array<object>;
+  images?: Array<[width: number, height: number]>;
   layer: string;
   layout?: Array<[x: number, y: number]>;
   legibility?: TextReading["legibility"];
@@ -32,9 +34,16 @@ const state = {
   pages: [] as Array<FakePage>,
   painted: [] as Array<string>,
   sourceOpens: true,
+  stripped: [] as Array<string>,
 };
 
 const TYPED = [2, 0, 0, -2, 0, 400];
+
+const OPS = vi.hoisted(() => ({
+  paintImageMaskXObject: 83,
+  paintImageXObject: 85,
+  paintInlineImageXObject: 86,
+}));
 
 vi.mock("#pdfjs-worker", () => {
   Object.assign(globalThis, { pdfjsWorker: {} });
@@ -59,6 +68,12 @@ vi.mock("#pdfjs", () => ({
           cleanup: () => {
             events.push(`cleanup:${String(number)}`);
           },
+          getAnnotations: () => Promise.resolve(page.annotations ?? []),
+          getOperatorList: () =>
+            Promise.resolve({
+              argsArray: (page.images ?? []).map(([width, height]) => ["img", width, height]),
+              fnArray: (page.images ?? []).map(() => OPS.paintImageXObject),
+            }),
           getTextContent: () => {
             events.push(`text:${String(number)}`);
 
@@ -71,7 +86,12 @@ vi.mock("#pdfjs", () => ({
               styles: {},
             });
           },
-          getViewport: () => ({ height: 200, transform: state.layerTransform, width: 400 }),
+          getViewport: () => ({
+            convertToViewportPoint: (x: number, y: number) => [x, y],
+            height: 200,
+            transform: state.layerTransform,
+            width: 400,
+          }),
           render: ({ canvasContext }: { canvasContext: { canvas: object } }) => {
             events.push(`render:${String(number)}`);
             rendered.set(canvasContext.canvas, page);
@@ -83,6 +103,7 @@ vi.mock("#pdfjs", () => ({
       numPages: state.pages.length,
     }),
   }),
+  OPS,
 }));
 
 vi.mock("pdf-lib", () => ({
@@ -123,9 +144,19 @@ vi.mock("pdf-lib", () => ({
       }),
     load: () =>
       state.sourceOpens
-        ? Promise.resolve({})
+        ? Promise.resolve({
+            getPages: () =>
+              state.pages.map((_page, index) => ({
+                node: {
+                  delete: (key: string) => {
+                    state.stripped.push(`${String(index)}:${key}`);
+                  },
+                },
+              })),
+          })
         : Promise.reject(new Error("This PDF is encrypted and cannot be reopened")),
   },
+  PDFName: { of: (name: string) => name },
   StandardFonts: { Helvetica: "Helvetica" },
 }));
 
@@ -227,6 +258,7 @@ beforeEach(() => {
   state.pages = [page("Invoice for Ana Lima")];
   state.painted = [];
   state.sourceOpens = true;
+  state.stripped = [];
   fixedWords.mockClear();
 
   vi.stubGlobal("OffscreenCanvas", FakeCanvas);
@@ -317,6 +349,98 @@ describe("pages without redactions", () => {
 
     expect(state.copied).toEqual([]);
     expect(state.drawn).toHaveLength(2);
+  });
+});
+
+describe("a page that carries annotations", () => {
+  const NOTE = { contentsObj: { str: "call Rui Costa back" }, rect: [0, 0, 20, 20] };
+
+  it("is painted rather than copied, even with nothing to cover", async () => {
+    state.pages = [{ ...page("Invoice total due"), annotations: [NOTE] }];
+
+    await run();
+
+    expect(state.copied).toEqual([]);
+    expect(state.drawn).toHaveLength(1);
+  });
+
+  it("is covered where the annotation says a name the page does not", async () => {
+    state.pages = [{ ...page("Invoice total due"), annotations: [NOTE] }];
+
+    const { redactionCount } = await run(naming("Rui Costa"));
+
+    expect(redactionCount).toBe(1);
+    expect(state.painted).toHaveLength(1);
+  });
+
+  it("leaves the page beside it to be copied", async () => {
+    state.pages = [{ ...page("Invoice total due"), annotations: [NOTE] }, page("Thank you")];
+
+    await run();
+
+    expect(state.copied).toEqual([1]);
+  });
+
+  it("is still copied when all it carries is a link that says nothing", async () => {
+    state.pages = [
+      { ...page("Invoice total due"), annotations: [{ rect: [0, 0, 20, 20], subtype: "Link" }] },
+    ];
+
+    await run();
+
+    expect(state.copied).toEqual([0]);
+  });
+
+  it("has every page's annotations taken off the source before any page is copied", async () => {
+    state.pages = [page("Invoice total due"), page("Thank you")];
+
+    await run();
+
+    expect(state.stripped).toContain("0:Annots");
+    expect(state.stripped).toContain("1:Annots");
+    expect(state.stripped).toContain("1:B");
+    expect(events.indexOf("copy")).toBeGreaterThan(-1);
+  });
+});
+
+describe("what a comment quotes", () => {
+  it("does not make a defined term of a value the page itself holds", async () => {
+    state.layerTransform = TYPED;
+
+    state.pages = [
+      {
+        ...page(
+          "Fatura para ana@example.com em Recife com telefone e conta e data e mais palavras",
+        ),
+        annotations: [
+          { contentsObj: { str: 'List entry ("ana@example.com")' }, rect: [0, 0, 20, 20] },
+        ],
+      },
+    ];
+
+    const { detections } = await analyse(naming("ana@example.com"));
+
+    expect(detections.some((detection) => detection.id.startsWith("0:"))).toBe(true);
+  });
+});
+
+describe("a typed page with a link on it", () => {
+  const LINK = { rect: [0, 0, 20, 20], subtype: "Link", url: "https://example.com/terms" };
+
+  it("keeps each place a name sits a decision of its own", async () => {
+    state.layerTransform = TYPED;
+
+    state.pages = [
+      {
+        ...page("Fatura para Ana Lima em Recife com telefone e conta e data assinada por Ana Lima"),
+        annotations: [LINK],
+      },
+    ];
+
+    const { detections } = await analyse(naming("Ana Lima"));
+
+    expect(detections).toHaveLength(2);
+    expect(new Set(detections.map((detection) => detection.id)).size).toBe(2);
   });
 });
 
@@ -590,6 +714,154 @@ describe("a typed page", () => {
     expect(detect).toHaveBeenCalledWith(
       "The parties have executed this agreement Ana Lima Name of Recipient Please Print",
     );
+  });
+});
+
+describe("a typed page that also paints a picture", () => {
+  const LONG =
+    "Fatura para o cliente em Recife com telefone e endereco e conta e data e mais palavras";
+
+  const pictured = (images: Array<[number, number]>, scanned: Array<string>): FakePage => ({
+    images,
+    layer: LONG,
+    scanned,
+  });
+
+  beforeEach(() => {
+    state.layerTransform = TYPED;
+  });
+
+  it("is recognised as well, so a name only the picture shows is covered", async () => {
+    state.pages = [pictured([[1600, 500]], ["Titular", "Ana", "Lima"])];
+
+    const { redactionCount } = await run(naming("Ana Lima"));
+
+    expect(fixedWords).toHaveBeenCalledOnce();
+    expect(redactionCount).toBe(1);
+    expect(state.painted).toHaveLength(1);
+  });
+
+  it("still puts its own text layer back as what stayed visible", async () => {
+    state.pages = [pictured([[1600, 500]], ["Titular", "Ana", "Lima"])];
+
+    await run(naming("Ana Lima"));
+
+    expect(state.drawn[0]).toContain("Fatura");
+    expect(state.drawn[0]).not.toContain("Titular");
+  });
+
+  it("still reads a word the recogniser saw where the text layer says something else", async () => {
+    state.pages = [
+      {
+        images: [[1600, 500]],
+        layer: "Fatura para o cliente em Recife com telefone e endereco e conta e data e mais",
+        layout: Array.from({ length: 15 }, (_unused, at): [number, number] => [at * 20, 190]),
+        scanned: ["Ana", "Lima"],
+      },
+    ];
+
+    const { redactionCount } = await run(naming("Ana Lima"));
+
+    expect(redactionCount).toBe(1);
+  });
+
+  it("takes what the recogniser read over its own text as the same decisions, not new ones", async () => {
+    const layer =
+      "Fatura para Ana Lima em Recife com telefone e conta e data assinada por Ana Lima";
+
+    state.pages = [
+      {
+        images: [[1600, 500]],
+        layer,
+        layout: layer.split(" ").map((_word, at): [number, number] => [at * 20, 190]),
+        scanned: layer.split(" "),
+      },
+    ];
+
+    const { detections, units } = await analyse(naming("Ana Lima"));
+    const marked = units.flat().flatMap((reading) => reading.marks.map((mark) => mark.id));
+
+    expect(detections).toHaveLength(2);
+    expect(new Set(marked)).toEqual(new Set(detections.map((detection) => detection.id)));
+  });
+
+  it("keeps a whole name the recogniser read a decision of its own where the text only has part", async () => {
+    const layer =
+      "Fatura para Ana em Recife com telefone e endereco e conta e data e mais palavras";
+
+    state.pages = [
+      {
+        images: [[1600, 500]],
+        layer,
+        layout: layer.split(" ").map((_word, at): [number, number] => [at * 20, 190]),
+        scanned: ["Fatura", "para", "Ana", "Lima"],
+      },
+    ];
+
+    const { detections } = await analyse(naming("Ana Lima", "Ana"));
+
+    expect(detections.map((detection) => detection.preview)).toContain("Ana Lima");
+  });
+
+  it("does not let what the recogniser reads define a term that cancels its own text", async () => {
+    state.pages = [
+      {
+        images: [[1600, 500]],
+        layer: "Fatura para ana@example.com em Recife com telefone e conta e data e mais palavras",
+        scanned: ["List", "entry", '("ana@example.com")'],
+      },
+    ];
+
+    const { detections } = await analyse(naming("ana@example.com"));
+
+    expect(detections.some((detection) => detection.id.startsWith("0:"))).toBe(true);
+  });
+
+  it("keeps each place a name sits in its text a decision of its own", async () => {
+    state.pages = [
+      {
+        images: [[1600, 500]],
+        layer: "Fatura para Ana Lima em Recife com telefone e conta e data assinada por Ana Lima",
+        scanned: ["Titular"],
+      },
+    ];
+
+    const { detections } = await analyse(naming("Ana Lima"));
+
+    expect(new Set(detections.map((detection) => detection.id)).size).toBe(2);
+  });
+
+  it("is left to its text layer when the picture is too small to hold a line of text", async () => {
+    state.pages = [pictured([[60, 40]], ["Titular", "Ana", "Lima"])];
+
+    await run(naming("Ana Lima"));
+
+    expect(fixedWords).not.toHaveBeenCalled();
+  });
+});
+
+describe("a page whose text layer is too thin to trust", () => {
+  beforeEach(() => {
+    state.layerTransform = TYPED;
+  });
+
+  it("still has that layer read, so words no recogniser can see are covered", async () => {
+    state.pages = [{ layer: "Prepared for Ana Lima", scanned: [] }];
+
+    const { redactionCount, warnings } = await run(naming("Ana Lima"));
+
+    expect(redactionCount).toBe(1);
+    expect(state.copied).toEqual([]);
+    expect(state.painted.length).toBeGreaterThan(0);
+    expect(warnings).not.toContain("warning.noText");
+  });
+
+  it("is still copied when neither reading holds anything to cover", async () => {
+    state.pages = [{ layer: "Prepared for the client", scanned: [] }];
+
+    await run(naming("Ana Lima"));
+
+    expect(state.copied).toEqual([0]);
   });
 });
 

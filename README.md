@@ -142,19 +142,21 @@ Language detection is not a model. It scores stopword frequency across the three
 
 ### Reading documents
 
-`pdfjs-dist` renders the pages, `pdf-lib` writes the redacted document back out, and `fflate` packs the result. A PDF's own text layer is read only to sample a language; the word boxes that decide where the paint lands come from recognition instead, for the reasons under [How a file is redacted](#how-a-file-is-redacted).
+`pdfjs-dist` renders the pages, `pdf-lib` writes the redacted document back out, and `fflate` packs the result. A page whose text layer says enough is read from that layer, and a page whose layer is thin or missing is rendered and recognised instead. A thin layer is still read, and a typed page that carries pictures large enough to hold a line of text is recognised as well. A text layer whose characters are mapped wrongly, and a picture drawn through a pattern, are not caught by either rule.
 
 ## Formats
 
-| Input                                                      | How it is read                         | What comes back                                                                         |
-| ---------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------- |
-| `.txt` `.md` `.csv` `.json` `.log`                         | Read as text                           | The same file with covered runs replaced by `█`                                         |
-| `.pdf`                                                     | Rendered, then recognised page by page | An image-per-page PDF with a searchable text layer rebuilt from the words that survived |
-| `.png` `.jpg` `.webp` `.gif` `.bmp` `.tif` `.avif` `.heic` | Recognised with OCR                    | The same image with black rectangles painted on                                         |
+| Input                                                      | How it is read                     | What comes back                                                               |
+| ---------------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------- |
+| `.txt` `.md` `.csv` `.json` `.log`                         | Read as text                       | The same file with covered runs replaced by `█`                               |
+| `.pdf`                                                     | From its text layer, or recognised | Covered pages as images with a rebuilt searchable text layer; the rest copied |
+| `.png` `.jpg` `.webp` `.gif` `.bmp` `.tif` `.avif` `.heic` | Recognised with OCR                | The same image with black rectangles painted on                               |
 
 HEIC and TIFF open only where something decodes them. Among browsers that is Safari; Chromium and Firefox fail such a file, and the CLI does not list either, because its canvas has no decoder for them.
 
 A redacted PDF is rasterised rather than annotated. Drawing boxes over live text leaves the words in the file for anyone to copy out, which is not redaction. Rasterising costs the original text layer, so one is rebuilt from the recognised words that were not covered, and the output stays searchable.
+
+A page with nothing to cover is copied instead, with its annotations taken off first, so nothing they point at travels with it. What a form field, a comment or a link says is read like the rest of the page. A page that carries a field, a comment or a stamp is rebuilt as an image, because those are part of what it shows; a page whose only annotations are links is still copied.
 
 ## Privacy
 
@@ -236,7 +238,7 @@ The output is still the original string with runs replaced, never a reserialised
 <details>
 <summary><b>PDF</b>: render, recognise, paint, rebuild</summary>
 
-Each page is rendered at twice its point size onto an `OffscreenCanvas`, then recognised. Word boxes come from the recognised page rather than the PDF's own text layer: that layer gives runs, not words, and splitting a run's box by character count drifts by a whole character on a proportional font, which leaves the first letter of a name showing.
+A page with a full text layer is read from it, each word placed by the measured width of the text before it. A page without one is rendered at twice its point size onto an `OffscreenCanvas` and recognised.
 
 Every page is read before any page is painted, so a name that only gets tagged on the last page is still covered on the first. Pages are rendered a second time for painting rather than held in memory, because a hundred A4 canvases is most of a gigabyte.
 

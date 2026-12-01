@@ -4,6 +4,8 @@ import { absorbNested } from "@repo/redact-core";
 type Pattern = {
   label: PiiLabel;
   matcher: RegExp;
+  registered?: (value: string) => string | undefined;
+  trimmedTo?: (value: string) => boolean;
   verify?: (value: string) => boolean;
 };
 
@@ -77,8 +79,68 @@ const luhn = (value: string) => {
   return sum % 10 === 0;
 };
 
+const isUsualCard = (value: string) => {
+  const digits = digitsOf(value);
+
+  return (digits.length === 15 || digits.length === 16) && !/^(?<same>\d)\k<same>+$/v.test(digits);
+};
+
+const SHORTEST_IBAN = 15;
+
+/* The registered length for each country, because one IBAN run into the next still passes mod 97
+   about once in a hundred. A country not listed here is taken on its arithmetic alone. */
+const IBAN_LENGTHS = new Map(
+  Object.entries({
+    15: "NO",
+    16: "BE",
+    18: "DK FI FO GL NL",
+    19: "MK SI",
+    20: "AT BA EE KZ LT LU XK",
+    21: "CH HR LI LV",
+    22: "BG BH CR DE GB GE IE ME RS VA",
+    23: "AE GI IL IQ",
+    24: "AD CZ ES MD PK RO SA SE SK TN VG",
+    25: "PT",
+    26: "IS TR",
+    27: "FR GR IT MC SM",
+    28: "AL AZ BY CY DO GT HU LB PL",
+    29: "BR EG PS QA UA",
+    30: "JO KW MU",
+    31: "MT",
+  }).flatMap(([length, countries]) =>
+    countries.split(" ").map((country): [string, number] => [country, Number(length)]),
+  ),
+);
+
+/* The run cut to its country's length, for an IBAN with more written straight after it and no
+   space to cut at. */
+const registeredIban = (value: string) => {
+  const length = IBAN_LENGTHS.get(value.slice(0, 2));
+
+  if (length === undefined) {
+    return undefined;
+  }
+
+  let kept = 0;
+
+  for (let at = 0; at < value.length; at += 1) {
+    kept += value[at] === " " ? 0 : 1;
+
+    if (kept === length) {
+      return value.slice(0, at + 1);
+    }
+  }
+
+  return undefined;
+};
+
 const isIban = (value: string) => {
   const compact = value.replaceAll(/\s/gv, "").toUpperCase();
+
+  if ((IBAN_LENGTHS.get(compact.slice(0, 2)) ?? compact.length) !== compact.length) {
+    return false;
+  }
+
   const rotated = compact.slice(4) + compact.slice(0, 4);
   let remainder = 0;
 
@@ -150,7 +212,8 @@ const STREET_ADDRESS = new RegExp(
 const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "private_email",
-    matcher: /[\p{Letter}\p{Number}._%+\-]+@[\p{Letter}\p{Number}.\-]+\.\p{Letter}{2,}/giv,
+    matcher: /[\p{Letter}\p{Number}._%+\-]+(?:@[\p{Letter}\p{Number}.\-]+\.\p{Letter}{2,})?/giv,
+    verify: (value) => value.includes("@"),
   },
   {
     label: "account_number",
@@ -165,6 +228,15 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "account_number",
     matcher: /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b/gv,
+    registered: registeredIban,
+    trimmedTo: (value) => value.replaceAll(" ", "").length >= SHORTEST_IBAN,
+    verify: isIban,
+  },
+  {
+    label: "account_number",
+    matcher: /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}/gv,
+    registered: registeredIban,
+    trimmedTo: () => false,
     verify: isIban,
   },
   {
@@ -175,6 +247,7 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   {
     label: "account_number",
     matcher: /\b(?:\d[ \-]?){12,18}\d\b/gv,
+    trimmedTo: isUsualCard,
     verify: luhn,
   },
   {
@@ -209,25 +282,78 @@ const PATTERNS: ReadonlyArray<Pattern> = [
   },
 ];
 
-const patternSpans = (text: string): Array<Span> => {
-  const found: Array<Span> = [];
+/* A greedy match runs on into whatever follows the number, "BIC" after an IBAN or an expiry after
+   a card, and the whole then fails its arithmetic. Dropping one trailing group at a time finds the
+   number that was there. A shorter run is one more chance for a random number to pass, so only a
+   shape the pattern names is taken on the second try. */
+const shorterThan = (
+  whole: string,
+  trimmedTo: (value: string) => boolean,
+  verify: (value: string) => boolean,
+) => {
+  for (let cut = whole.lastIndexOf(" "); cut > 0; cut = whole.lastIndexOf(" ", cut - 1)) {
+    const candidate = whole.slice(0, cut).trimEnd();
 
-  for (const { label, matcher, verify } of PATTERNS) {
-    for (const match of text.matchAll(matcher)) {
-      const [start, end] = match.indices?.groups?.value ?? [
-        match.index,
-        match.index + match[0].length,
-      ];
-
-      if (verify !== undefined && !verify(text.slice(start, end))) {
-        continue;
-      }
-
-      found.push({ end, label, score: 1, start });
+    if (trimmedTo(candidate) && verify(candidate)) {
+      return candidate;
     }
   }
 
-  return absorbNested(found).toSorted((left, right) => left.start - right.start);
+  return undefined;
 };
+
+const verifiedEnd = (
+  text: string,
+  start: number,
+  end: number,
+  { registered, trimmedTo, verify }: Pattern,
+): number | undefined => {
+  const whole = text.slice(start, end);
+
+  if (verify === undefined || verify(whole)) {
+    return end;
+  }
+
+  if (trimmedTo === undefined) {
+    return undefined;
+  }
+
+  const exact = registered?.(whole);
+  const kept = exact !== undefined && verify(exact) ? exact : shorterThan(whole, trimmedTo, verify);
+
+  return kept === undefined ? undefined : start + kept.length;
+};
+
+const spansOf = (text: string, pattern: Pattern): Array<Span> => {
+  const found: Array<Span> = [];
+  const { matcher } = pattern;
+
+  matcher.lastIndex = 0;
+
+  for (let match = matcher.exec(text); match !== null; match = matcher.exec(text)) {
+    const [start, matched] = match.indices?.groups?.value ?? [
+      match.index,
+      match.index + match[0].length,
+    ];
+
+    const end = verifiedEnd(text, start, matched, pattern);
+
+    if (end !== undefined) {
+      found.push({ end, label: pattern.label, score: 1, start });
+
+      // What a trim let go of may be the start of the next number.
+      if (end < matched) {
+        matcher.lastIndex = end;
+      }
+    }
+  }
+
+  return found;
+};
+
+const patternSpans = (text: string): Array<Span> =>
+  absorbNested(PATTERNS.flatMap((pattern) => spansOf(text, pattern))).toSorted(
+    (left, right) => left.start - right.start,
+  );
 
 export { isCnpj, isCpf, isIban, luhn, patternSpans };

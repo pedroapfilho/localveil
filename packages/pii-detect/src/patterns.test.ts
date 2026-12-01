@@ -58,6 +58,95 @@ describe("patternSpans", () => {
     expect(covered("card 4111 1111 1111 1111 exp")).toEqual(["4111 1111 1111 1111"]);
   });
 
+  it("finds an IBAN that a bank code follows", () => {
+    expect(covered("IBAN GB82 WEST 1234 5698 7654 32 BIC: ABCDGB2L")).toEqual([
+      "GB82 WEST 1234 5698 7654 32",
+    ]);
+  });
+
+  it("finds a card number that its expiry follows", () => {
+    expect(covered("card 4111 1111 1111 1111 12/29")).toEqual(["4111 1111 1111 1111"]);
+  });
+
+  it("finds a card number that its security code follows", () => {
+    expect(covered("card 4111 1111 1111 1111 123")).toEqual(["4111 1111 1111 1111"]);
+  });
+
+  it("finds the second of two IBANs printed side by side", () => {
+    expect(covered("GB82 WEST 1234 5698 7654 32 GB29 NWBK 6016 1331 9268 19")).toEqual([
+      "GB82 WEST 1234 5698 7654 32",
+      "GB29 NWBK 6016 1331 9268 19",
+    ]);
+  });
+
+  it("does not let one IBAN run on into the next when the pair still passes mod 97", () => {
+    expect(covered("GB82 WEST 1234 5698 7654 32 GB93 NWBK 6016 1331 0057 19")).toEqual([
+      "GB82 WEST 1234 5698 7654 32",
+      "GB93 NWBK 6016 1331 0057 19",
+    ]);
+  });
+
+  it("does not take a shorter run for a card unless it is as long as a card usually is", () => {
+    expect(covered("ref 1000000000009 99")).toEqual([]);
+  });
+
+  it("does not take a run of one repeated digit for a card", () => {
+    expect(covered("serial 0000 0000 0000 0000 123")).toEqual([]);
+  });
+
+  it("covers an address whole however long the name before the @ runs", () => {
+    const address = `${"a".repeat(70)}@example.com`;
+
+    expect(covered(address)).toEqual([address]);
+  });
+
+  it("finds an address that follows an ellipsis", () => {
+    const address = `${"a".repeat(64)}@example.com`;
+
+    expect(covered(`...${address}`)).toEqual([`...${address}`]);
+  });
+
+  it("finds an IBAN with more written straight after it", () => {
+    expect(covered("GB82WEST12345698765432GB29NN")).toEqual(["GB82WEST12345698765432"]);
+  });
+
+  it("finds an IBAN with a word written straight after it", () => {
+    expect(covered("GB82WEST12345698765432reference")).toEqual(["GB82WEST12345698765432"]);
+  });
+
+  it("finds one printed in groups of four with a word written straight after it", () => {
+    expect(covered("GB82 WEST 1234 5698 7654 32reference")).toEqual([
+      "GB82 WEST 1234 5698 7654 32",
+    ]);
+  });
+
+  it("finds a second address written straight after the first", () => {
+    expect(covered("alice@example.com--bob@example.com")).toEqual([
+      "alice@example.com",
+      "--bob@example.com",
+    ]);
+  });
+
+  it("knows how long an IBAN from outside Europe is", () => {
+    expect(covered("SA03 8000 0000 6080 1016 7519 GB39 NWBK 3112 3124 0012 48")).toEqual([
+      "SA03 8000 0000 6080 1016 7519",
+      "GB39 NWBK 3112 3124 0012 48",
+    ]);
+  });
+
+  it("still leaves a card-length number alone when no shorter run passes Luhn either", () => {
+    expect(covered("ref 4111 1111 1111 1112 12")).toEqual([]);
+  });
+
+  it("reads a long run with no address in it without stalling", () => {
+    const started = performance.now();
+
+    expect(patternSpans("a".repeat(200_000))).toEqual([]);
+    expect(patternSpans(`x@${"a.".repeat(100_000)}`)).toEqual([]);
+    expect(patternSpans("4111111111111112,".repeat(40_000))).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it("finds a phone number that carries separators", () => {
     expect(covered("call 555-0181 now")).toEqual(["555-0181"]);
   });

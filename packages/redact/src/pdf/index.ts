@@ -7,20 +7,32 @@ import { StandardFontFactory } from "#standard-fonts";
 import { languageOf } from "../ocr/languages";
 import type { ReadText } from "../ocr/read-text";
 import type { PageSurface } from "../page/page-surface";
-import { contextOf, coverUnit, paint, scanOf, surfaceOf, surfaceUnits } from "../page/page-surface";
+import {
+  contextOf,
+  coverUnit,
+  paint,
+  rectsFor,
+  scanOf,
+  surfaceOf,
+  surfaceUnits,
+} from "../page/page-surface";
 import { inReadingOrder } from "../page/reading-order";
 import { analyseUnits } from "../pipeline/analysis";
-import type { Redactor, StageProgress, WarningKey, WordInput } from "../pipeline/types";
+import type { Mark, Rect, Redactor, StageProgress, WarningKey, WordInput } from "../pipeline/types";
 import { toArrayBuffer } from "../transport/zip";
 
+import { annotationSurface, drawsAnnotations } from "./annotations";
 import { OffscreenCanvasFactory } from "./canvas-factory";
 import { NoFilterFactory } from "./filter-factory";
-import { textLayerWords } from "./text-layer";
+import { paintsReadableImage } from "./page-images";
+import { inFrameOrder, textLayerWords } from "./text-layer";
 import type { MeasureText } from "./text-layer";
 
 const SCALE = 2;
 
 const MIN_LAYER_WORDS = 12;
+
+const CARRIED_ALONG = ["Annots", "AA", "AF", "B", "Metadata", "PieceInfo", "Thumb"];
 
 let parserInstalled: Promise<void> | undefined;
 
@@ -66,7 +78,7 @@ const openPdf = async (file: File) => {
 
   const opened = pdfjs.getDocument(documentOptions(new Uint8Array(source)));
 
-  return { loading: opened, pdf: await opened.promise, pdfLib };
+  return { loading: opened, ops: pdfjs.OPS, pdf: await opened.promise, pdfLib };
 };
 
 type OpenedPdf = Awaited<ReturnType<typeof openPdf>>;
@@ -79,12 +91,12 @@ type PdfViewport = ReturnType<PdfPage["getViewport"]>;
 
 const withPdf = async <T>(
   file: File,
-  work: (pdf: PdfDocument, pdfLib: OpenedPdf["pdfLib"]) => Promise<T>,
+  work: (pdf: PdfDocument, pdfLib: OpenedPdf["pdfLib"], ops: OpenedPdf["ops"]) => Promise<T>,
 ): Promise<T> => {
-  const { loading, pdf, pdfLib } = await openPdf(file);
+  const { loading, ops, pdf, pdfLib } = await openPdf(file);
 
   try {
-    return await work(pdf, pdfLib);
+    return await work(pdf, pdfLib, ops);
   } finally {
     try {
       await loading.destroy();
@@ -126,12 +138,103 @@ const render = async (page: PdfPage, viewport: PdfViewport) => {
   return canvas;
 };
 
+/* A text layer and what the page's annotations say are different things on one page, not two
+   passes over the same words, so a detection in either stays a decision of its own. */
+const pageOf = (readings: Array<PageSurface>) => {
+  const [only] = readings;
+
+  return readings.length === 1 && only !== undefined ? only : { placed: true, readings };
+};
+
+/* The first reading says what stays visible, and a full text layer is the better witness of that.
+   A thin layer is no witness, but its words are still in the file and have to be read, or a copied
+   page carries them out unseen. */
+const readingsOf = (typed: ReadonlyArray<WordInput>, scan: ReadonlyArray<PageSurface>) => {
+  const layer = typed.length === 0 ? [] : [surfaceOf(typed)];
+
+  if (typed.length < MIN_LAYER_WORDS) {
+    return [...scan, ...layer];
+  }
+
+  // What a recogniser adds to a full text layer is read for what it holds, not to define terms.
+  return [...layer, ...scan.map((surface) => Object.assign(surface, { aside: true }))];
+};
+
+type Read = PageSurface & { marks: Array<Mark> };
+
+const touching = (left: ReadonlyArray<Rect>, right: ReadonlyArray<Rect>) =>
+  left.some((one) =>
+    right.some(
+      (other) =>
+        one.x < other.x + other.width &&
+        one.x + one.width > other.x &&
+        one.y < other.y + other.height &&
+        one.y + one.height > other.y,
+    ),
+  );
+
+const valueOf = ({ text }: Read, { end, start }: Mark) =>
+  text
+    .slice(start, end)
+    .normalize("NFD")
+    .replaceAll(/[^\p{Letter}\p{Number}]/gv, "")
+    .toLowerCase();
+
+const twinsOn = (layer: Read, recognised: ReadonlyArray<Read>): Array<[Mark, Mark]> => {
+  const own = layer.marks.map((mark) => ({
+    mark,
+    rects: rectsFor(layer, [mark]),
+    value: valueOf(layer, mark),
+  }));
+
+  return recognised.flatMap((reading) =>
+    reading.marks.flatMap((mark): Array<[Mark, Mark]> => {
+      const rects = rectsFor(reading, [mark]);
+      const value = valueOf(reading, mark);
+
+      const twin = own.find(
+        (entry) =>
+          entry.mark.label === mark.label && entry.value === value && touching(entry.rects, rects),
+      );
+
+      return twin === undefined ? [] : [[mark, twin.mark]];
+    }),
+  );
+};
+
+type Page = PageSurface | { placed?: boolean; readings: Array<PageSurface> };
+
+const isPlaced = (page: Page | undefined) =>
+  page !== undefined && "placed" in page && page.placed === true;
+
+/* A recogniser reading a page that has its own text layer reads that text a second time. What it
+   found where the layer found the same value is the layer's detection again and takes its decision,
+   at whichever score is higher. Anything else stays a decision of its own: a name in a picture, or
+   a whole name where the layer only made out part of it. */
+const sharedDecisions = (pages: ReadonlyArray<Page>, units: ReadonlyArray<ReadonlyArray<Read>>) => {
+  const shared = new Map<string, string>();
+  const scores = new Map<string, number>();
+
+  for (const [at, [layer, ...rest]] of units.entries()) {
+    const recognised = rest.filter((entry) => !("drawn" in entry));
+
+    if (layer !== undefined && recognised.length > 0 && isPlaced(pages[at])) {
+      for (const [mark, { id }] of twinsOn(layer, recognised)) {
+        shared.set(mark.id, id);
+        scores.set(id, Math.max(scores.get(id) ?? 0, mark.score));
+      }
+    }
+  }
+
+  return { scores, shared };
+};
+
 const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
-  withPdf(file, async (pdf) => {
+  withPdf(file, async (pdf, _pdfLib, ops) => {
     onProgress("stage.reading");
 
     const warnings = new Set<WarningKey>();
-    const pages: Array<PageSurface | { readings: Array<PageSurface> }> = [];
+    const pages: Array<Page> = [];
 
     let language: DocumentLanguage | undefined;
     let anyText = false;
@@ -146,6 +249,8 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
 
       const scanned = await withPage(pdf, number, async (proxy, viewport) => {
         const content = await proxy.getTextContent();
+        const noted = annotationSurface(await proxy.getAnnotations({ intent: "any" }), viewport);
+        const extras = noted === undefined ? [] : [noted];
 
         const layerText = content.items
           .map((item) => ("str" in item ? item.str : ""))
@@ -158,12 +263,20 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
           warnings.add("warning.scannedPages");
         }
 
-        const typed = inReadingOrder(
+        const typed = inFrameOrder(
           textLayerWords({ items: content.items, styles: content.styles, viewport }, measureText()),
+          inReadingOrder,
         );
 
-        if (typed.length >= MIN_LAYER_WORDS) {
-          return { found: true, language: layerLanguage, page: surfaceOf(typed), readings: 1 };
+        const layered = typed.length >= MIN_LAYER_WORDS;
+
+        if (layered && !paintsReadableImage(await proxy.getOperatorList(), ops)) {
+          return {
+            found: true,
+            language: layerLanguage,
+            page: pageOf([surfaceOf(typed), ...extras]),
+            readings: 1 + extras.length,
+          };
         }
 
         onProgress("stage.rendering", done);
@@ -178,13 +291,13 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
           warnings.add("warning.lowConfidence");
         }
 
-        const scan = scanOf(reading);
+        const passes = [...readingsOf(typed, scanOf(reading).readings), ...extras];
 
         return {
-          found: reading.legibility !== "blank",
+          found: typed.length > 0 || reading.legibility !== "blank",
           language: layerLanguage ?? reading.language,
-          page: scan,
-          readings: scan.readings.length,
+          page: { placed: layered, readings: passes },
+          readings: passes.length,
         };
       });
 
@@ -222,6 +335,23 @@ const applyPdf: Redactor["apply"] = async ({ analysis, decisions, file, onProgre
     const warnings = new Set<WarningKey>();
     const survived: Array<WordInput> = [];
 
+    /* A copy takes everything its page points at, and a page points at more than what it draws:
+       annotations, a script to run when it opens, the thread of an article that runs on to another
+       page, its own metadata and thumbnail. They come off the source before anything is copied,
+       because taking them off the copy leaves what they pointed at in the output with nothing
+       referring to it. */
+    const withoutAnnotations = async (bytes: ArrayBuffer) => {
+      const source = await pdfLib.PDFDocument.load(bytes);
+
+      for (const sheet of source.getPages()) {
+        for (const key of CARRIED_ALONG) {
+          sheet.node.delete(pdfLib.PDFName.of(key));
+        }
+      }
+
+      return source;
+    };
+
     let original: Promise<PDFDocument> | undefined;
     let copying = true;
 
@@ -231,9 +361,7 @@ const applyPdf: Redactor["apply"] = async ({ analysis, decisions, file, onProgre
       }
 
       try {
-        const from = await (original ??= file
-          .arrayBuffer()
-          .then((bytes) => pdfLib.PDFDocument.load(bytes)));
+        const from = await (original ??= file.arrayBuffer().then(withoutAnnotations));
 
         const [copied] = await out.copyPages(from, [number - 1]);
 
@@ -259,7 +387,8 @@ const applyPdf: Redactor["apply"] = async ({ analysis, decisions, file, onProgre
 
       survived.push(...visible);
 
-      if (rects.length === 0 && (await copyPage(number))) {
+      // What a field or a stamp shows is drawn by its annotation, so only a picture of the page keeps it.
+      if (rects.length === 0 && !readings.some(drawsAnnotations) && (await copyPage(number))) {
         continue;
       }
 
@@ -319,7 +448,22 @@ const createPdfRedactor = (read: ReadText): Redactor => ({
       units: pages,
     });
 
-    return { detections, units, warnings: [...warnings] };
+    const { scores, shared } = sharedDecisions(pages, units);
+
+    return {
+      detections: detections.flatMap((detection) =>
+        shared.has(detection.id)
+          ? []
+          : [{ ...detection, score: Math.max(detection.score, scores.get(detection.id) ?? 0) }],
+      ),
+      units: units.map((unit) =>
+        unit.map((reading) => ({
+          ...reading,
+          marks: reading.marks.map((mark) => ({ ...mark, id: shared.get(mark.id) ?? mark.id })),
+        })),
+      ),
+      warnings: [...warnings],
+    };
   },
   apply: applyPdf,
 });

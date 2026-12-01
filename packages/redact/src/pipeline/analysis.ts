@@ -10,12 +10,16 @@ import type { AnalysedReading, Decisions, DetectedText, Detection, Mark } from "
    detections say where in the document they sit. */
 type UnitKind = "file" | "pages";
 
-type Reading = { text: string };
+/* A reading that is `aside` is said about the page, not in it: a comment, a field, a link. It is
+   read for what it holds but does not get to define the document's terms. */
+type Reading = { aside?: boolean; text: string };
 
 /* A scan holds every OCR pass over one surface. A value on it is one decision whichever pass saw it
    and wherever it sat there, or dismissing it would still paint it from another pass. Typed text is
-   read once, so a detection there is the span where it sits. */
-type Scan<R extends Reading> = { readings: ReadonlyArray<R> };
+   read once, so a detection there is the span where it sits. Readings that are `placed` are not
+   passes over the same words but different things on one page, its text and what its annotations
+   say, so each keeps a detection where it sits too. */
+type Scan<R extends Reading> = { placed?: boolean; readings: ReadonlyArray<R> };
 
 type Unit<R extends Reading> = R | Scan<R>;
 
@@ -57,14 +61,16 @@ const describe = (span: Span, text: string, id: string, page: number | undefined
 const byPosition: Identify = (readings, page) => {
   const detections: Array<Detection> = [];
 
-  const marks = readings.map(({ spans, text }) => {
+  const marks = readings.map(({ spans, text }, reading) => {
+    const scope = reading === 0 ? scopeOf(page) : `${scopeOf(page)}/${String(reading)}`;
+
     const kept = absorbNested(spans)
       .toSorted((left, right) => left.start - right.start)
       .map((span) =>
         describe(
           span,
           text,
-          `${scopeOf(page)}:${String(span.start)}-${String(span.end)}:${span.label}`,
+          `${scope}:${String(span.start)}-${String(span.end)}:${span.label}`,
           page,
         ),
       );
@@ -116,7 +122,7 @@ const analyseUnits = async <R extends Reading>({ detect, kind, units }: UnitAnal
 
   for (const unit of units) {
     const { identify, readings } = isScan(unit)
-      ? { identify: byValue, readings: unit.readings }
+      ? { identify: unit.placed === true ? byPosition : byValue, readings: unit.readings }
       : { identify: byPosition, readings: [unit] };
 
     const found: Array<DetectedText> = [];
@@ -130,7 +136,13 @@ const analyseUnits = async <R extends Reading>({ detect, kind, units }: UnitAnal
 
   const everything = surfaces.flatMap(({ found }) => found);
   const tokens = tokensFromSpans(everything);
-  const terms = definedTerms(everything);
+
+  const terms = definedTerms(
+    surfaces.flatMap(({ found, readings }) =>
+      found.filter((_text, at) => readings[at]?.aside !== true),
+    ),
+  );
+
   const detections: Array<Detection> = [];
 
   const analysed = surfaces.map(({ found, identify, readings }, at) => {

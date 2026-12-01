@@ -1,6 +1,8 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { textLayerWords } from "./text-layer";
+import { inReadingOrder } from "../page/reading-order";
+
+import { inFrameOrder, textLayerWords } from "./text-layer";
 import type { MeasureText } from "./text-layer";
 
 const VIEWPORT = { transform: [2, 0, 0, -2, 0, 400] };
@@ -145,5 +147,108 @@ describe("textLayerWords", () => {
     const words = layer(item({ baseline: 100, str: "Ana 👩‍👩‍👧‍👦 Lima", width: 120, x: 0 }));
 
     expect(words.map((entry) => entry.text)).toEqual(["Ana", "👩‍👩‍👧‍👦", "Lima"]);
+  });
+});
+
+const turned = (transform: Array<number>, viewport = VIEWPORT) =>
+  textLayerWords(
+    { items: [{ height: 10, str: "Ana", transform, width: 30 }], styles: STYLES, viewport },
+    byCharacter,
+  );
+
+describe("a run that does not run left to right", () => {
+  it("stands a box on end for text turned a quarter turn", () => {
+    const [word] = turned([0, 10, -10, 0, 100, 100]);
+
+    assert.isDefined(word);
+
+    expect(word.bbox.y1 - word.bbox.y0).toBeGreaterThan(word.bbox.x1 - word.bbox.x0);
+  });
+
+  it("runs a box back from where upside-down text starts", () => {
+    const [word] = turned([-10, 0, 0, -10, 100, 100]);
+
+    assert.isDefined(word);
+
+    expect(word.bbox.x0).toBeLessThan(200);
+    expect(word.bbox.x1).toBeCloseTo(210, 1);
+  });
+
+  it("stands a box on end for upright text on a page turned a quarter turn", () => {
+    const [word] = turned([10, 0, 0, 10, 100, 100], { transform: [0, 2, 2, 0, 0, 0] });
+
+    assert.isDefined(word);
+
+    expect(word.bbox.y1 - word.bbox.y0).toBeGreaterThan(word.bbox.x1 - word.bbox.x0);
+  });
+
+  it("still gives a finite box for a run with no direction at all", () => {
+    const [word] = turned([0, 0, 0, 0, 100, 100]);
+
+    assert.isDefined(word);
+
+    expect(Object.values(word.bbox).every(Number.isFinite)).toBe(true);
+  });
+});
+
+type Run = { height: number; str: string; transform: Array<number>; width: number };
+
+const read = (...items: Array<Run>) =>
+  inFrameOrder(
+    textLayerWords({ items, styles: STYLES, viewport: VIEWPORT }, byCharacter),
+    inReadingOrder,
+  ).map((word) => word.text);
+
+describe("inFrameOrder", () => {
+  it("reads upside-down text from its own left to its own right", () => {
+    expect(
+      read({ height: 10, str: "Ana Lima", transform: [-10, 0, 0, -10, 100, 100], width: 80 }),
+    ).toEqual(["Ana", "Lima"]);
+  });
+
+  it("reads text on end from its own left to its own right", () => {
+    expect(
+      read({ height: 10, str: "Ana Lima", transform: [0, 10, -10, 0, 100, 100], width: 80 }),
+    ).toEqual(["Ana", "Lima"]);
+  });
+
+  it("keeps a slanted word out from between two upright ones it lies across", () => {
+    expect(
+      read(
+        { height: 10, str: "Ana", transform: [10, 0, 0, 10, 20, 100], width: 30 },
+        { height: 10, str: "DRAFT", transform: [7, -7, 7, 7, 55, 100], width: 20 },
+        { height: 10, str: "Lima", transform: [10, 0, 0, 10, 60, 100], width: 40 },
+      ),
+    ).toEqual(["Ana", "Lima", "DRAFT"]);
+  });
+
+  it("keeps words together that head nearly the same way, wherever the line between them falls", () => {
+    expect(
+      read(
+        { height: 10, str: "Ana", transform: [9.92, 1.29, -1.29, 9.92, 20, 100], width: 30 },
+        { height: 10, str: "Lima", transform: [9.91, 1.32, -1.32, 9.91, 60, 105], width: 40 },
+        { height: 10, str: "below", transform: [10, 0, 0, 10, 20, 60], width: 50 },
+      ),
+    ).toEqual(["Ana", "Lima", "below"]);
+  });
+
+  it("keeps words together that head either side of straight back", () => {
+    expect(
+      read(
+        { height: 10, str: "Ana", transform: [-10, 0.17, -0.17, -10, 100, 100], width: 30 },
+        { height: 10, str: "Lima", transform: [-10, -0.17, 0.17, -10, 60, 100], width: 40 },
+      ),
+    ).toEqual(["Ana", "Lima"]);
+  });
+
+  it("keeps two words together when a third heads fifteen degrees off one of them", () => {
+    expect(
+      read(
+        { height: 10, str: "Ana", transform: [9.92, 1.29, -1.29, 9.92, 20, 100], width: 30 },
+        { height: 10, str: "Lima", transform: [9.91, 1.32, -1.32, 9.91, 60, 105], width: 40 },
+        { height: 10, str: "below", transform: [10, 0, 0, 10, 20, 60], width: 50 },
+        { height: 10, str: "Sample", transform: [9.91, -1.31, 1.31, 9.91, 200, 300], width: 60 },
+      ).join(" "),
+    ).toContain("Ana Lima");
   });
 });
