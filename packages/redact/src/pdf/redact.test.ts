@@ -840,6 +840,39 @@ describe("a typed page that also paints a picture", () => {
   });
 });
 
+describe("a typed page that carries a stamp", () => {
+  const STAMP = { hasAppearance: true, rect: [0, 0, 200, 40], subtype: "Stamp" };
+
+  const LAYER = "Fatura para o cliente em Recife com telefone e endereco e conta e data e mais";
+
+  beforeEach(() => {
+    state.layerTransform = TYPED;
+  });
+
+  it("is recognised as well, so a name only the stamp draws is covered", async () => {
+    state.pages = [{ annotations: [STAMP], layer: LAYER, scanned: ["Aprovado", "Ana", "Lima"] }];
+
+    const { redactionCount } = await run(naming("Ana Lima"));
+
+    expect(redactionCount).toBe(1);
+    expect(state.painted).toHaveLength(1);
+  });
+
+  it("is left to its text layer when all it carries is a link that draws nothing", async () => {
+    state.pages = [
+      {
+        annotations: [{ rect: [0, 0, 20, 20], subtype: "Link" }],
+        layer: LAYER,
+        scanned: ["Ana", "Lima"],
+      },
+    ];
+
+    const { redactionCount } = await run(naming("Ana Lima"));
+
+    expect(redactionCount).toBe(0);
+  });
+});
+
 describe("a page whose text layer is too thin to trust", () => {
   beforeEach(() => {
     state.layerTransform = TYPED;

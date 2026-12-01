@@ -119,6 +119,36 @@ const commented =
     sheet.node.set(PDFName.of("Annots"), context.obj([note]));
   };
 
+/* A stamp says nothing a reader can ask for: its words exist only as what its appearance draws. */
+const stamped =
+  (words: string): Draw =>
+  (sheet, font) => {
+    filler(sheet, font);
+
+    const { context } = sheet.doc;
+
+    const appearance = context.register(
+      context.stream(`BT /F1 24 Tf 10 12 Td (${words}) Tj ET`, {
+        BBox: [0, 0, 240, 40],
+        Resources: { Font: { F1: font.ref } },
+        Subtype: "Form",
+        Type: "XObject",
+      }),
+    );
+
+    const stamp = context.register(
+      context.obj({
+        AP: { N: appearance },
+        F: 4,
+        Rect: [72, 500, 312, 540],
+        Subtype: "Stamp",
+        Type: "Annot",
+      }),
+    );
+
+    sheet.node.set(PDFName.of("Annots"), context.obj([stamp]));
+  };
+
 const CARD = { height: 300, width: 1200 };
 
 /* A picture of text, the way a scanned card pasted into a typed page is: nothing in the page's own
@@ -328,6 +358,9 @@ const lightPixelsIn = (pixels: Pixels, box: Box) => {
 
 installCanvas();
 
+/* A page that draws an annotation is recognised, which needs Tesseract's language data. */
+const NO_RECOGNISER = process.env.OCR_PIPELINE_TEST === undefined;
+
 describe("a redacted PDF, read back from its own bytes", () => {
   let directory = "";
 
@@ -395,53 +428,69 @@ describe("a redacted PDF, read back from its own bytes", () => {
     expect(await textOf(bytes, 2)).not.toContain("Maria");
   });
 
-  it("paints out a form field whose value the detector tagged", async () => {
-    const source = await pdfOf(withField(NAME));
-    const { bytes, redactionCount } = await redacted("field.pdf", source);
-    const empty = await pdfOf(withField(""));
-    const box = differingBox(await pixelsOf(source, 1), await pixelsOf(empty, 1));
+  it.skipIf(NO_RECOGNISER)(
+    "paints out a form field whose value the detector tagged",
+    async () => {
+      const source = await pdfOf(withField(NAME));
+      const { bytes, redactionCount } = await redacted("field.pdf", source);
+      const empty = await pdfOf(withField(""));
+      const box = differingBox(await pixelsOf(source, 1), await pixelsOf(empty, 1));
 
-    expect(redactionCount).toBe(1);
-    expect(box.x1).toBeGreaterThan(box.x0);
-    expect(lightPixelsIn(await pixelsOf(bytes, 1), box)).toBe(0);
-    expect(await annotationsOf(bytes, 1)).toEqual([]);
-    expect(await annotationEntriesOf(bytes)).toBe(0);
-    expect(await holdsTheName(bytes)).toBe(false);
-  });
+      expect(redactionCount).toBe(1);
+      expect(box.x1).toBeGreaterThan(box.x0);
+      expect(lightPixelsIn(await pixelsOf(bytes, 1), box)).toBe(0);
+      expect(await annotationsOf(bytes, 1)).toEqual([]);
+      expect(await annotationEntriesOf(bytes)).toBe(0);
+      expect(await holdsTheName(bytes)).toBe(false);
+    },
+    600_000,
+  );
 
-  it("leaves no comment behind when the detector tagged what it says", async () => {
-    const { bytes, redactionCount } = await redacted(
-      "comment.pdf",
-      await pdfOf(commented(`Reviewer note: call ${NAME} back`)),
-    );
+  it.skipIf(NO_RECOGNISER)(
+    "leaves no comment behind when the detector tagged what it says",
+    async () => {
+      const { bytes, redactionCount } = await redacted(
+        "comment.pdf",
+        await pdfOf(commented(`Reviewer note: call ${NAME} back`)),
+      );
 
-    expect(redactionCount).toBe(1);
-    expect(await annotationsOf(bytes, 1)).toEqual([]);
-    expect(await annotationEntriesOf(bytes)).toBe(0);
-    expect(await holdsTheName(bytes)).toBe(false);
-  });
+      expect(redactionCount).toBe(1);
+      expect(await annotationsOf(bytes, 1)).toEqual([]);
+      expect(await annotationEntriesOf(bytes)).toBe(0);
+      expect(await holdsTheName(bytes)).toBe(false);
+    },
+    600_000,
+  );
 
-  it("leaves no comment behind when the detector tagged nothing on the page", async () => {
-    const { bytes } = await redacted(
-      "untagged-comment.pdf",
-      await pdfOf(commented("Reviewer note: call the client back")),
-    );
+  it.skipIf(NO_RECOGNISER)(
+    "leaves no comment behind when the detector tagged nothing on the page",
+    async () => {
+      const { bytes } = await redacted(
+        "untagged-comment.pdf",
+        await pdfOf(commented("Reviewer note: call the client back")),
+      );
 
-    expect(await annotationsOf(bytes, 1)).toEqual([]);
-    expect(await textOf(bytes, 1)).toContain("agreement");
-    expect(await annotationEntriesOf(bytes)).toBe(0);
-  });
+      expect(await annotationsOf(bytes, 1)).toEqual([]);
+      expect(await textOf(bytes, 1)).toContain("agreement");
+      expect(await annotationEntriesOf(bytes)).toBe(0);
+    },
+    600_000,
+  );
 
-  it("leaves no comment behind that a viewer was told not to show", async () => {
-    const { bytes } = await redacted(
-      "hidden-comment.pdf",
-      await pdfOf(commented(`Reviewer note: call ${NAME} back`, NO_VIEW)),
-    );
+  it.skipIf(NO_RECOGNISER)(
+    "leaves no comment behind that a viewer was told not to show",
+    async () => {
+      const { bytes } = await redacted(
+        "hidden-comment.pdf",
+        await pdfOf(commented(`Reviewer note: call ${NAME} back`, NO_VIEW)),
+      );
 
-    expect(await annotationsOf(bytes, 1)).toEqual([]);
-    expect(await annotationEntriesOf(bytes)).toBe(0);
-    expect(await holdsTheName(bytes)).toBe(false);
-  });
+      expect(await annotationsOf(bytes, 1)).toEqual([]);
+      expect(await annotationEntriesOf(bytes)).toBe(0);
+      expect(await holdsTheName(bytes)).toBe(false);
+    },
+    600_000,
+  );
 
   it("copies a page whose only annotation is a link that says nothing, without the link", async () => {
     const { bytes } = await redacted("linked.pdf", await pdfOf(linked()));
@@ -689,16 +738,20 @@ describe("a redacted PDF, read back from its own bytes", () => {
     expect(await textOf(bytes, 1)).not.toContain("Maria");
   });
 
-  it("paints out a list that offers a name among its options", async () => {
-    const source = await pdfOf(withChoices("Approved", NAME));
-    const { bytes, redactionCount } = await redacted("choices.pdf", source);
-    const plain = await pdfOf(withChoices("Approved", ""));
-    const box = differingBox(await pixelsOf(source, 1), await pixelsOf(plain, 1));
+  it.skipIf(NO_RECOGNISER)(
+    "paints out a list that offers a name among its options",
+    async () => {
+      const source = await pdfOf(withChoices("Approved", NAME));
+      const { bytes, redactionCount } = await redacted("choices.pdf", source);
+      const plain = await pdfOf(withChoices("Approved", ""));
+      const box = differingBox(await pixelsOf(source, 1), await pixelsOf(plain, 1));
 
-    expect(redactionCount).toBe(1);
-    expect(box.x1).toBeGreaterThan(box.x0);
-    expect(lightPixelsIn(await pixelsOf(bytes, 1), box)).toBe(0);
-  });
+      expect(redactionCount).toBe(1);
+      expect(box.x1).toBeGreaterThan(box.x0);
+      expect(lightPixelsIn(await pixelsOf(bytes, 1), box)).toBe(0);
+    },
+    600_000,
+  );
 
   it.each([
     [90, 0],
@@ -762,7 +815,7 @@ describe("a redacted PDF, read back from its own bytes", () => {
   });
 });
 
-describe.skipIf(process.env.OCR_PIPELINE_TEST === undefined)(
+describe.skipIf(NO_RECOGNISER)(
   "a redacted PDF whose pages need recognising, read back from its own bytes",
   () => {
     let directory = "";
@@ -784,6 +837,24 @@ describe.skipIf(process.env.OCR_PIPELINE_TEST === undefined)(
       expect(redactionCount).toBeGreaterThan(0);
       expect(box.x1).toBeGreaterThan(box.x0);
       expect(lightPixelsIn(await pixelsOf(bytes, 1), box) / area).toBeLessThan(0.02);
+    }, 600_000);
+
+    it("covers a name that only a stamp's appearance draws on a typed page", async () => {
+      const source = await pdfOf(stamped(NAME));
+      const file = path.join(directory, "stamp.pdf");
+
+      await writeFile(file, source);
+
+      const { bytes, redactionCount } = await redactPath(file, tagging, () => undefined);
+      const blank = await pdfOf(stamped(""));
+      const box = differingBox(await pixelsOf(source, 1), await pixelsOf(blank, 1));
+      const area = (box.x1 - box.x0 + 1) * (box.y1 - box.y0 + 1);
+
+      expect(redactionCount).toBeGreaterThan(0);
+      expect(box.x1).toBeGreaterThan(box.x0);
+      expect(lightPixelsIn(await pixelsOf(bytes, 1), box) / area).toBeLessThan(0.05);
+      expect(await annotationEntriesOf(bytes)).toBe(0);
+      expect(await textOf(bytes, 1)).toContain("agreement");
     }, 600_000);
 
     it("covers words in a text layer that no recogniser can see", async () => {

@@ -29,7 +29,8 @@
     },
     "test": {
       "dependsOn": ["^build"],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": ["OCR_PIPELINE_TEST"]
     },
     "test:watch": {
       "dependsOn": ["^build"],
