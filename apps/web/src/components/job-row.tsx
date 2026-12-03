@@ -70,7 +70,9 @@ const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boole
           {isWorking(job) ? (
             <LoaderCircleIcon aria-hidden className="size-3 shrink-0 motion-safe:animate-spin" />
           ) : (
-            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+            <span aria-hidden className="flex size-3 shrink-0 items-center justify-center">
+              <span className="size-1.5 rounded-full bg-current" />
+            </span>
           )}
 
           <span>{t(label)}</span>
@@ -87,7 +89,9 @@ const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boole
 
       {isInFlight(job) ? (
         <FractionProgress className="mt-1.5" label={job.path} value={progressOf(job)} />
-      ) : null}
+      ) : (
+        <div aria-hidden className="mt-1.5 h-1" />
+      )}
     </>
   );
 };
