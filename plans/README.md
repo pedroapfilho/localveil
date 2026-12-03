@@ -106,13 +106,11 @@ Real, checked against the code, and waiting for a decision or their own plan:
 - **Downloaded weights are never checked** against a size or hash
   (`packages/pii-detect/src/model-store-node.ts:33-36`), and browser storage is never made
   persistent.
-- **The gated model and OCR suites, the eval harness and the coverage thresholds** never run in CI.
+- **The gated model suite, the eval harness and the coverage thresholds** never run in CI. The OCR
+  suites do: `check.yml` sets `OCR_PIPELINE_TEST` and keeps Tesseract's language file in a cache.
 - **No error boundary or unload guard** in the web app; every progress tick re-renders every row;
   `aria-live` wraps the whole job list; several pt and es plurals are wrong for a count of one.
 - **No LICENSE or SECURITY.md** in a public repo.
-- **Text drawn only by an annotation's appearance** (a button's caption, a stamp) is painted into
-  the page image but never read, so it stays visible. Sending such pages to the recogniser would
-  fix it, at the cost of the annotation tests needing Tesseract data in CI.
 - **Upside-down text on an upright page** is read from its own top, so a name split across two
   such lines in page order is not found. Text turned more than forty degrees from its neighbours
   is read as a group of its own.

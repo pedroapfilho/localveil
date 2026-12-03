@@ -38,7 +38,16 @@ jobs:
       - run: node .github/ci/ci.mjs run check -- pnpm exec oxlint .
       - run: node .github/ci/ci.mjs run check -- pnpm format:check
       - run: node .github/ci/ci.mjs run typecheck -- pnpm typecheck
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        name: Restore Tesseract language data
+        with:
+          path: packages/redact/*.traineddata
+          key: tessdata-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            tessdata-
       - run: node .github/ci/ci.mjs run test -- pnpm test
+        env:
+          OCR_PIPELINE_TEST: 1
       - run: node .github/ci/ci.mjs run check -- pnpm fallow:dead
       - name: Audit changed code
         if: ${{ !cancelled() }}

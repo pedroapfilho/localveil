@@ -156,7 +156,7 @@ HEIC and TIFF open only where something decodes them. Among browsers that is Saf
 
 A redacted PDF is rasterised rather than annotated. Drawing boxes over live text leaves the words in the file for anyone to copy out, which is not redaction. Rasterising costs the original text layer, so one is rebuilt from the recognised words that were not covered, and the output stays searchable.
 
-A page with nothing to cover is copied instead, with its annotations taken off first, so nothing they point at travels with it. What a form field, a comment or a link says is read like the rest of the page. A page that carries a field, a comment or a stamp is rebuilt as an image, because those are part of what it shows; a page whose only annotations are links is still copied.
+A page with nothing to cover is copied instead, with its annotations taken off first, so nothing they point at travels with it. What a form field, a comment or a link says is read like the rest of the page. A page that carries a field, a comment or a stamp is recognised as well, because what a stamp draws is in no text layer, and is rebuilt as an image, because those are part of what it shows; a page whose only annotations are links is still copied.
 
 ## Privacy
 
@@ -344,7 +344,7 @@ The dev server sends the cross-origin isolation headers the model needs, so run 
 | `pnpm clean`         | Clean all build artifacts.                 |
 | `pnpm fallow:dead`   | Find unused exports.                       |
 
-Two suites need the real model weights or Tesseract's language data, so they run only when asked: `PII_MODEL_TEST=1 pnpm --filter @repo/pii-detect test` and `OCR_PIPELINE_TEST=1 pnpm --filter @repo/redact test`.
+Two suites need the real model weights or Tesseract's language data, so locally they run only when asked: `PII_MODEL_TEST=1 pnpm --filter @repo/pii-detect test` and `OCR_PIPELINE_TEST=1 pnpm --filter @repo/redact test`. CI sets `OCR_PIPELINE_TEST`, so the second one runs on every pull request.
 
 ## Limits
 

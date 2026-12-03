@@ -229,6 +229,14 @@ const sharedDecisions = (pages: ReadonlyArray<Page>, units: ReadonlyArray<Readon
   return { scores, shared };
 };
 
+/* What an annotation draws and what a picture shows are in no text layer, so only a recogniser
+   reads a stamp's words or a pasted scan. */
+const showsUnreadText = async (
+  proxy: PdfPage,
+  ops: OpenedPdf["ops"],
+  extras: ReadonlyArray<PageSurface>,
+) => extras.some(drawsAnnotations) || paintsReadableImage(await proxy.getOperatorList(), ops);
+
 const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
   withPdf(file, async (pdf, _pdfLib, ops) => {
     onProgress("stage.reading");
@@ -270,7 +278,7 @@ const readPages = (file: File, read: ReadText, onProgress: StageProgress) =>
 
         const layered = typed.length >= MIN_LAYER_WORDS;
 
-        if (layered && !paintsReadableImage(await proxy.getOperatorList(), ops)) {
+        if (layered && !(await showsUnreadText(proxy, ops, extras))) {
           return {
             found: true,
             language: layerLanguage,
