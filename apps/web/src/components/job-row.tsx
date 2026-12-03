@@ -28,7 +28,7 @@ import {
 import { m } from "motion/react";
 import { useState } from "react";
 
-import { APPEAR, staggered } from "../motion";
+import { APPEAR, LEAVE, staggered } from "../motion";
 import type { Job, JobPhase } from "../store";
 import { isInFlight, isWorking, progressOf, stageOf } from "../store";
 
@@ -41,7 +41,7 @@ const PHASES = {
   done: { attachment: "done", label: "status.done", tone: "text-success" },
   error: { attachment: "error", label: "status.error", tone: "text-destructive" },
   queued: { attachment: "idle", label: "status.queued", tone: "text-muted-foreground" },
-  reviewing: { attachment: "processing", label: "status.reviewing", tone: "text-foreground" },
+  reviewing: { attachment: "done", label: "status.reviewing", tone: "text-foreground" },
 } as const satisfies Record<JobPhase, { attachment: string; label: MessageKey; tone: string }>;
 
 const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boolean }) => {
@@ -141,7 +141,7 @@ const JobRow = ({
   return (
     <m.li
       animate={{ opacity: 1, transform: "translateY(0px)", transition: staggered(index) }}
-      exit={{ opacity: 0, transform: "translateY(-4px)" }}
+      exit={{ opacity: 0, transform: "translateY(-4px)", transition: LEAVE }}
       initial={{ opacity: 0, transform: "translateY(-6px)" }}
       layout="position"
       transition={APPEAR}
