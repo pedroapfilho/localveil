@@ -180,18 +180,32 @@ const JobRow = ({
                 {hasDetails ? (
                   <CollapsibleTrigger
                     aria-label={t("files.details", { name })}
-                    className="flex size-7 items-center justify-center"
+                    className="relative flex size-7 items-center justify-center"
                     render={<Button size="icon-sm" variant="ghost" />}
                   >
                     <ChevronDownIcon
                       aria-hidden
                       className="ease-out-expo size-4 shrink-0 transition-transform duration-200 in-data-panel-open:rotate-180 motion-reduce:transition-none"
                     />
+
+                    <span
+                      aria-hidden
+                      className="absolute -inset-x-1 -inset-y-3 pointer-fine:hidden"
+                    />
                   </CollapsibleTrigger>
                 ) : null}
 
-                <AttachmentAction aria-label={t("files.remove", { name })} onClick={handleRemove}>
+                <AttachmentAction
+                  aria-label={t("files.remove", { name })}
+                  className="relative pointer-coarse:ml-2"
+                  onClick={handleRemove}
+                >
                   <XIcon aria-hidden />
+
+                  <span
+                    aria-hidden
+                    className="absolute -inset-x-1 -inset-y-3 pointer-fine:hidden"
+                  />
                 </AttachmentAction>
               </AttachmentActions>
             </div>

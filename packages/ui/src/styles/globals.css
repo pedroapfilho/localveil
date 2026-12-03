@@ -122,6 +122,18 @@
   }
   html {
     scrollbar-gutter: stable;
+    -webkit-tap-highlight-color: transparent;
+    /* The queue lives in memory, so a pull-to-refresh would throw away analysed files. */
+    overscroll-behavior-y: none;
+  }
+
+  a,
+  button,
+  label,
+  summary,
+  [role="button"],
+  [role="checkbox"] {
+    touch-action: manipulation;
   }
   body {
     @apply bg-background text-foreground;

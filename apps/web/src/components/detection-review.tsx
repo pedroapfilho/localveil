@@ -29,7 +29,7 @@ const DetectionToggle = ({ checked, detail, detection, onToggle }: DetectionTogg
   return (
     <label
       aria-label={t("review.toggle", { preview: detection.preview })}
-      className="hover:bg-muted/60 flex min-h-6 cursor-pointer items-start gap-2 rounded-sm px-1 py-1 text-sm"
+      className="hover:bg-muted/60 active:bg-muted/60 flex min-h-6 cursor-pointer items-start gap-2 rounded-sm px-1 py-1 text-sm"
     >
       <Checkbox
         checked={checked}

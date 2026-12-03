@@ -69,7 +69,7 @@ const App = ({ createPool }: AppProps) => {
   const queued = jobs.length > 0;
 
   return (
-    <div className="grid-rows-content-footer isolate grid min-h-dvh">
+    <div className="grid-rows-content-footer isolate grid min-h-svh">
       {/* oxlint-disable-next-line react-doctor/no-layout-shifting-interaction-state -- the skip link leaves the flow on focus (focus:absolute), so surrounding content cannot jump */}
       <a
         className="focus:bg-background focus:ring-ring sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:rounded-lg focus:px-3 focus:py-2 focus:ring-2"
