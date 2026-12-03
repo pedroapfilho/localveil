@@ -75,7 +75,7 @@ const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boole
             </span>
           )}
 
-          <span>{t(label)}</span>
+          <span className={detail === undefined ? "truncate" : "shrink-0"}>{t(label)}</span>
 
           {detail === undefined ? null : (
             <>
@@ -197,7 +197,7 @@ const JobRow = ({
 
                 <AttachmentAction
                   aria-label={t("files.remove", { name })}
-                  className="relative pointer-coarse:ml-2"
+                  className="relative"
                   onClick={handleRemove}
                 >
                   <XIcon aria-hidden />
