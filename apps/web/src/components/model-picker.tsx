@@ -233,7 +233,7 @@ const ModelPicker = ({
         {name}
       </PopoverTrigger>
 
-      <PopoverContent align="end" className="w-80 gap-3 sm:w-96">
+      <PopoverContent align="end" className="w-72 gap-3 sm:w-96">
         <PopoverHeader>
           <PopoverTitle>{t("models.heading")}</PopoverTitle>
 

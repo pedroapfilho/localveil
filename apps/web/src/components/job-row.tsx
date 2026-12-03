@@ -1,5 +1,5 @@
 import type { MessageKey } from "@repo/i18n";
-import { useTranslations } from "@repo/i18n";
+import { pluralOf, useTranslations } from "@repo/i18n";
 import {
   Attachment,
   AttachmentAction,
@@ -45,7 +45,7 @@ const PHASES = {
 } as const satisfies Record<JobPhase, { attachment: string; label: MessageKey; tone: string }>;
 
 const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boolean }) => {
-  const { t } = useTranslations();
+  const { locale, t } = useTranslations();
   const { label, tone } = PHASES[job.phase];
 
   const describeResult = () => {
@@ -55,7 +55,9 @@ const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boole
 
     return job.result.redactionCount === 0
       ? t("files.noRedactions")
-      : t("files.redactions", { count: job.result.redactionCount });
+      : t(`files.redactions.${pluralOf(locale, job.result.redactionCount)}`, {
+          count: job.result.redactionCount,
+        });
   };
 
   const stage = stageOf(job, modelLoading);
@@ -63,7 +65,7 @@ const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boole
 
   return (
     <>
-      <AttachmentDescription>
+      <AttachmentDescription title={detail === undefined ? t(label) : `${t(label)} · ${detail}`}>
         <span className={cn("flex items-center gap-1.5", tone)}>
           {isWorking(job) ? (
             <LoaderCircleIcon aria-hidden className="size-3 shrink-0 motion-safe:animate-spin" />
@@ -113,6 +115,7 @@ const JobRow = ({
 }: JobRowProps) => {
   const { t } = useTranslations();
   const { id, path: name } = job;
+  const folder = name.slice(0, name.lastIndexOf("/") + 1);
 
   const warnings = job.phase === "done" ? job.result.warnings : [];
   const failure = job.phase === "error";
@@ -160,7 +163,11 @@ const JobRow = ({
               </AttachmentMedia>
 
               <AttachmentContent>
-                <AttachmentTitle title={name}>{name}</AttachmentTitle>
+                <AttachmentTitle className="flex" title={name}>
+                  <span className="text-muted-foreground min-w-0 truncate">{folder}</span>
+
+                  <span className="max-w-full shrink-0 truncate">{name.slice(folder.length)}</span>
+                </AttachmentTitle>
 
                 <JobStatusSummary job={job} modelLoading={modelLoading} />
               </AttachmentContent>
@@ -202,7 +209,7 @@ const JobRow = ({
                   ) : null}
 
                   {job.phase === "error" ? (
-                    <p className="text-destructive text-sm text-pretty">
+                    <p className="text-destructive text-sm wrap-anywhere">
                       {job.failure === undefined ? job.error : t(job.failure)}
                     </p>
                   ) : null}
