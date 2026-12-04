@@ -142,7 +142,9 @@ const ModelRow = ({
 
           {downloading ? (
             <FractionProgress className="mt-1.5" label={name} value={entry.progress ?? 0} />
-          ) : null}
+          ) : (
+            <div aria-hidden className="mt-1.5 h-1" />
+          )}
         </AttachmentContent>
 
         <AttachmentActions>
@@ -233,16 +235,12 @@ const ModelPicker = ({
         {name}
       </PopoverTrigger>
 
-      <PopoverContent align="end" className="w-80 gap-3 sm:w-96">
+      <PopoverContent align="end" className="w-72 gap-3 sm:w-96">
         <PopoverHeader>
           <PopoverTitle>{t("models.heading")}</PopoverTitle>
 
           <PopoverDescription>{t("models.description")}</PopoverDescription>
         </PopoverHeader>
-
-        {busy ? (
-          <p className="text-muted-foreground text-xs text-pretty">{t("models.busy")}</p>
-        ) : null}
 
         {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- Safari drops list semantics from an unstyled list */}
         <ul className="flex flex-col gap-2" role="list">
@@ -260,6 +258,10 @@ const ModelPicker = ({
             />
           ))}
         </ul>
+
+        {busy ? (
+          <p className="text-muted-foreground text-xs text-pretty">{t("models.busy")}</p>
+        ) : null}
       </PopoverContent>
     </Popover>
   );

@@ -4,11 +4,19 @@ import { I18nProvider } from "@repo/i18n";
 import { Toaster } from "@repo/ui/components/sonner";
 import { ThemeProvider } from "@repo/ui/compositions/theme-provider";
 import { domAnimation, LazyMotion, MotionConfig } from "motion/react";
-import { StrictMode } from "react";
+import { lazy, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./app";
 import { createRedactionPool } from "./worker-pool";
+
+const DataToggle = import.meta.env.DEV
+  ? lazy(async () => {
+      const toggle = await import("./dev/data-toggle");
+
+      return { default: toggle.DataToggle };
+    })
+  : () => null;
 
 const container = document.querySelector("#root");
 
@@ -30,6 +38,8 @@ createRoot(container).render(
             <App createPool={createRedactionPool} />
 
             <Toaster />
+
+            <DataToggle />
           </I18nProvider>
         </ThemeProvider>
       </MotionConfig>

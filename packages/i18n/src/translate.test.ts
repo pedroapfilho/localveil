@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { translate } from "./translate";
+import { translate, translator } from "./translate";
 
 const messages = {
   greeting: "Hello {name}, you have {count} files",
@@ -16,6 +16,13 @@ describe("translate", () => {
     expect(translate(messages, "greeting", { count: 3, name: "Ana" })).toBe(
       "Hello Ana, you have 3 files",
     );
+  });
+
+  it("writes numbers the way the locale does", () => {
+    expect(translator("en")("toast.fileLimit", { count: 12_847 })).toBe(
+      "Only the first 12,847 files were added.",
+    );
+    expect(translator("pt")("files.selected.other", { count: 12_847 })).toBe("12.847 selecionados");
   });
 
   it("throws on a key the catalogue does not have", () => {
