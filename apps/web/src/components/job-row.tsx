@@ -1,5 +1,5 @@
 import type { MessageKey } from "@repo/i18n";
-import { useTranslations } from "@repo/i18n";
+import { pluralOf, useTranslations } from "@repo/i18n";
 import {
   Attachment,
   AttachmentAction,
@@ -28,7 +28,7 @@ import {
 import { m } from "motion/react";
 import { useState } from "react";
 
-import { APPEAR, staggered } from "../motion";
+import { APPEAR, LEAVE, staggered } from "../motion";
 import type { Job, JobPhase } from "../store";
 import { isInFlight, isWorking, progressOf, stageOf } from "../store";
 
@@ -41,11 +41,11 @@ const PHASES = {
   done: { attachment: "done", label: "status.done", tone: "text-success" },
   error: { attachment: "error", label: "status.error", tone: "text-destructive" },
   queued: { attachment: "idle", label: "status.queued", tone: "text-muted-foreground" },
-  reviewing: { attachment: "processing", label: "status.reviewing", tone: "text-foreground" },
+  reviewing: { attachment: "done", label: "status.reviewing", tone: "text-foreground" },
 } as const satisfies Record<JobPhase, { attachment: string; label: MessageKey; tone: string }>;
 
 const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boolean }) => {
-  const { t } = useTranslations();
+  const { locale, t } = useTranslations();
   const { label, tone } = PHASES[job.phase];
 
   const describeResult = () => {
@@ -55,7 +55,9 @@ const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boole
 
     return job.result.redactionCount === 0
       ? t("files.noRedactions")
-      : t("files.redactions", { count: job.result.redactionCount });
+      : t(`files.redactions.${pluralOf(locale, job.result.redactionCount)}`, {
+          count: job.result.redactionCount,
+        });
   };
 
   const stage = stageOf(job, modelLoading);
@@ -63,15 +65,17 @@ const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boole
 
   return (
     <>
-      <AttachmentDescription>
+      <AttachmentDescription title={detail === undefined ? t(label) : `${t(label)} · ${detail}`}>
         <span className={cn("flex items-center gap-1.5", tone)}>
           {isWorking(job) ? (
             <LoaderCircleIcon aria-hidden className="size-3 shrink-0 motion-safe:animate-spin" />
           ) : (
-            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+            <span aria-hidden className="flex size-3 shrink-0 items-center justify-center">
+              <span className="size-1.5 rounded-full bg-current" />
+            </span>
           )}
 
-          <span>{t(label)}</span>
+          <span className={detail === undefined ? "truncate" : "shrink-0"}>{t(label)}</span>
 
           {detail === undefined ? null : (
             <>
@@ -85,7 +89,9 @@ const JobStatusSummary = ({ job, modelLoading }: { job: Job; modelLoading: boole
 
       {isInFlight(job) ? (
         <FractionProgress className="mt-1.5" label={job.path} value={progressOf(job)} />
-      ) : null}
+      ) : (
+        <div aria-hidden className="mt-1.5 h-1" />
+      )}
     </>
   );
 };
@@ -113,6 +119,7 @@ const JobRow = ({
 }: JobRowProps) => {
   const { t } = useTranslations();
   const { id, path: name } = job;
+  const folder = name.slice(0, name.lastIndexOf("/") + 1);
 
   const warnings = job.phase === "done" ? job.result.warnings : [];
   const failure = job.phase === "error";
@@ -134,7 +141,7 @@ const JobRow = ({
   return (
     <m.li
       animate={{ opacity: 1, transform: "translateY(0px)", transition: staggered(index) }}
-      exit={{ opacity: 0, transform: "translateY(-4px)" }}
+      exit={{ opacity: 0, transform: "translateY(-4px)", transition: LEAVE }}
       initial={{ opacity: 0, transform: "translateY(-6px)" }}
       layout="position"
       transition={APPEAR}
@@ -160,7 +167,11 @@ const JobRow = ({
               </AttachmentMedia>
 
               <AttachmentContent>
-                <AttachmentTitle title={name}>{name}</AttachmentTitle>
+                <AttachmentTitle className="flex" title={name}>
+                  <span className="text-muted-foreground min-w-0 truncate">{folder}</span>
+
+                  <span className="max-w-full shrink-0 truncate">{name.slice(folder.length)}</span>
+                </AttachmentTitle>
 
                 <JobStatusSummary job={job} modelLoading={modelLoading} />
               </AttachmentContent>
@@ -169,18 +180,32 @@ const JobRow = ({
                 {hasDetails ? (
                   <CollapsibleTrigger
                     aria-label={t("files.details", { name })}
-                    className="flex size-7 items-center justify-center"
+                    className="relative flex size-7 items-center justify-center"
                     render={<Button size="icon-sm" variant="ghost" />}
                   >
                     <ChevronDownIcon
                       aria-hidden
                       className="ease-out-expo size-4 shrink-0 transition-transform duration-200 in-data-panel-open:rotate-180 motion-reduce:transition-none"
                     />
+
+                    <span
+                      aria-hidden
+                      className="absolute -inset-x-1 -inset-y-3 pointer-fine:hidden"
+                    />
                   </CollapsibleTrigger>
                 ) : null}
 
-                <AttachmentAction aria-label={t("files.remove", { name })} onClick={handleRemove}>
+                <AttachmentAction
+                  aria-label={t("files.remove", { name })}
+                  className="relative"
+                  onClick={handleRemove}
+                >
                   <XIcon aria-hidden />
+
+                  <span
+                    aria-hidden
+                    className="absolute -inset-x-1 -inset-y-3 pointer-fine:hidden"
+                  />
                 </AttachmentAction>
               </AttachmentActions>
             </div>
@@ -202,7 +227,7 @@ const JobRow = ({
                   ) : null}
 
                   {job.phase === "error" ? (
-                    <p className="text-destructive text-sm text-pretty">
+                    <p className="text-destructive text-sm wrap-anywhere">
                       {job.failure === undefined ? job.error : t(job.failure)}
                     </p>
                   ) : null}

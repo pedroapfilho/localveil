@@ -17,6 +17,7 @@ const translate = (
   messages: Readonly<Record<string, string>>,
   key: string,
   values: TranslationValues = {},
+  formatNumber: (value: number) => string = String,
 ) => {
   const message = Object.hasOwn(messages, key) ? messages[key] : undefined;
 
@@ -29,7 +30,9 @@ const translate = (
       throw new Error(`Translation "${key}" needs a value for "${name}"`);
     }
 
-    return String(values[name]);
+    const value = values[name];
+
+    return typeof value === "number" ? formatNumber(value) : String(value);
   });
 };
 
@@ -43,8 +46,10 @@ type Translate = <Key extends MessageKey>(
 
 const translator = (locale: Locale): Translate => {
   const messages = CATALOGUES[locale];
+  const numbers = new Intl.NumberFormat(locale);
 
-  return (key: MessageKey, values?: TranslationValues) => translate(messages, key, values);
+  return (key: MessageKey, values?: TranslationValues) =>
+    translate(messages, key, values, (value) => numbers.format(value));
 };
 
 export { translate, translator };

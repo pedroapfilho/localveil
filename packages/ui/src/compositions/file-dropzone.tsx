@@ -125,7 +125,7 @@ const FileDropzone = ({
             <button
               aria-label={label}
               className={cn(
-                "group border-foreground/15 bg-muted/40 hover:border-foreground/30 hover:bg-muted/70 focus-visible:outline-ring data-dragging:border-primary data-dragging:bg-primary/5 flex w-full cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed px-6 py-12 text-center focus-visible:outline-2 focus-visible:outline-offset-2 data-disabled:cursor-not-allowed data-disabled:opacity-60 sm:py-14",
+                "group border-foreground/15 bg-muted/40 hover:border-foreground/30 hover:bg-muted/70 active:bg-muted/70 focus-visible:outline-ring data-dragging:border-primary data-dragging:bg-primary/5 flex w-full cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed px-6 py-12 text-center transition-colors duration-150 select-none focus-visible:outline-2 focus-visible:outline-offset-2 data-disabled:cursor-not-allowed data-disabled:opacity-60 sm:py-14",
                 className,
               )}
               type="button"

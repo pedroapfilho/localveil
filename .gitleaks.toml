@@ -2,5 +2,5 @@
 useDefault = true
 
 [allowlist]
-description = "The redaction eval corpus and its baseline report hold synthetic secrets by design"
-paths = ['''^packages/eval/''']
+description = "The redaction eval corpus, its baseline report and the web app's dev-only UI fixtures hold synthetic secrets by design"
+paths = ['''^packages/eval/''', '''^apps/web/src/dev/fixtures\.ts$''']

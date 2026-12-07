@@ -1,4 +1,4 @@
-import { useTranslations } from "@repo/i18n";
+import { pluralOf, useTranslations } from "@repo/i18n";
 import { Button } from "@repo/ui/components/button";
 import { Checkbox } from "@repo/ui/components/checkbox";
 import { TrashIcon } from "lucide-react";
@@ -11,7 +11,7 @@ type JobSelectionToolbarProps = {
 };
 
 const JobSelectionToolbar = ({ all, count, onRemove, onToggleAll }: JobSelectionToolbarProps) => {
-  const { t } = useTranslations();
+  const { locale, t } = useTranslations();
 
   const handleToggleAll = () => {
     onToggleAll(!all);
@@ -29,7 +29,7 @@ const JobSelectionToolbar = ({ all, count, onRemove, onToggleAll }: JobSelection
       </span>
 
       <p className="truncate text-base font-medium tabular-nums sm:text-sm">
-        {t("files.selected", { count })}
+        {t(`files.selected.${pluralOf(locale, count)}`, { count })}
       </p>
 
       <div className="ml-auto flex shrink-0 items-center gap-2">
