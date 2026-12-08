@@ -23,7 +23,11 @@ const pickDevice: ModelRuntime["pickDevice"] = async () => {
   try {
     const adapter: unknown = await requestAdapter.call(gpu);
 
-    return adapter === null || adapter === undefined ? "wasm" : "webgpu";
+    if (adapter === null || adapter === undefined) {
+      return "wasm";
+    }
+
+    return "webgpu";
   } catch {
     return "wasm";
   }
