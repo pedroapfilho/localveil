@@ -72,7 +72,7 @@ const App = ({ createPool }: AppProps) => {
     <div className="grid-rows-content-footer isolate grid min-h-svh">
       {/* oxlint-disable-next-line react-doctor/no-layout-shifting-interaction-state -- the skip link leaves the flow on focus (focus:absolute), so surrounding content cannot jump */}
       <a
-        className="focus:bg-background focus:ring-ring sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:rounded-lg focus:px-3 focus:py-2 focus:ring-2"
+        className="focus-visible:bg-background focus-visible:ring-ring sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-4 focus-visible:left-4 focus-visible:rounded-lg focus-visible:px-3 focus-visible:py-2 focus-visible:ring-2"
         href="#main"
       >
         {t("app.skipToContent")}
