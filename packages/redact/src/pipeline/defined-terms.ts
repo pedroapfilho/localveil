@@ -76,6 +76,8 @@ const dropDefinedTerms = (
 ): Array<Span> =>
   terms.size === 0
     ? [...spans]
-    : spans.filter((span) => !terms.has(asTerm(text.slice(span.start, span.end))));
+    : spans.filter(
+        (span) => span.score === 1 || !terms.has(asTerm(text.slice(span.start, span.end))),
+      );
 
 export { definedTerms, dropDefinedTerms };

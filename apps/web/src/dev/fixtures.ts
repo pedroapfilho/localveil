@@ -138,7 +138,7 @@ const WORST: Fixture = {
   },
   jobs: jobsOf([
     [
-      "Clientes/2026/Contratos assinados/Q3 Board Deck — FINAL (revised) v12 [approved by legal].pdf",
+      "Clientes/2026/Contratos assinados/Q3 Board Deck - FINAL (revised) v12 [approved by legal].pdf",
       reviewing(WORST_DETECTIONS),
     ],
     ["IMG_20250914_183022_HDR_portrait_edited_edited.HEIC", done(12_847, ALL_WARNINGS)],
