@@ -541,6 +541,26 @@ describe("the language a page is read in", () => {
 });
 
 describe("a scanned page", () => {
+  it("covers a name only the English language probe read", async () => {
+    state.pages = [scan([])];
+    const heading = ["Nome", "da", "pessoa", "assinatura"];
+
+    const recognise: Recognise = (_image, language) => {
+      const words = language === "en" ? [...heading, "Ana", "Lima"] : heading;
+
+      return Promise.resolve({
+        confidence: 90,
+        words: words.map((text, index) => ({ bbox: boxOf(index), confidence: 95, text })),
+      });
+    };
+
+    const { redactionCount } = await run(naming("Ana Lima"), createTextReader(recognise));
+
+    expect(state.painted).toEqual(["160,0,80,20"]);
+    expect(state.copied).toEqual([]);
+    expect(redactionCount).toBe(1);
+  });
+
   it("is read again from a black and white copy when its first reading is mostly illegible", async () => {
     state.pages = [scan([])];
 

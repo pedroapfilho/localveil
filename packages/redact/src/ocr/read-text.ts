@@ -69,6 +69,7 @@ const recogniseIn = async (
   recognise: Recognise,
   page: OffscreenCanvas,
   known: DocumentLanguage | undefined,
+  probes: Array<Pass>,
 ) => {
   if (known !== undefined) {
     return assess(await recognise(page, known), known);
@@ -77,7 +78,15 @@ const recogniseIn = async (
   const probed = await recognise(page, PROBE);
   const language = languageOf(textOf(probed)) ?? PROBE;
 
-  return assess(language === PROBE ? probed : await recognise(page, language), language);
+  const probe = assess(probed, PROBE);
+
+  if (language === PROBE) {
+    return probe;
+  }
+
+  probes.push(probe);
+
+  return assess(await recognise(page, language), language);
 };
 
 const binarizePixels = (pixels: Uint8ClampedArray) => {
@@ -128,15 +137,18 @@ const readingOf = (chosen: Pass, passedOver: ReadonlyArray<Pass>): TextReading =
 const createTextReader =
   (recognise: Recognise): ReadText =>
   async (page, known) => {
-    const first = await recogniseIn(recognise, page, known);
+    const probes: Array<Pass> = [];
+    const first = await recogniseIn(recognise, page, known, probes);
 
     if (first.legibility === "legible") {
-      return readingOf(first, []);
+      return readingOf(first, probes);
     }
 
-    const retry = await recogniseIn(recognise, binarized(page), known);
+    const retry = await recogniseIn(recognise, binarized(page), known, probes);
 
-    return isBetter(retry, first) ? readingOf(retry, [first]) : readingOf(first, [retry]);
+    return isBetter(retry, first)
+      ? readingOf(retry, [first, ...probes])
+      : readingOf(first, [retry, ...probes]);
   };
 
 const readText = createTextReader(recognizeWords);

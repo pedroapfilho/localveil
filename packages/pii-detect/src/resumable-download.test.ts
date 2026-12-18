@@ -98,6 +98,36 @@ beforeEach(() => {
 });
 
 describe("downloadResumable", () => {
+  it.each([
+    ["wrong offset", "bytes 0-3/8", "v1", 4],
+    ["changed size", "bytes 4-7/9", "v1", 4],
+    ["changed version", "bytes 4-7/8", "v2", 4],
+    ["short body", "bytes 4-7/8", "v1", 2],
+  ] as const)("never banks a range with a %s", async (_cause, range, etag, size) => {
+    const store = memoryChunks();
+    const body = bodyOf(8);
+    const server = rangeServer(body);
+
+    const fetchRange: typeof fetch = (input, init) =>
+      parseRange(init).start === 4
+        ? Promise.resolve(
+            new Response(bodyOf(size), {
+              headers: { "content-range": range, etag },
+              status: 206,
+            }),
+          )
+        : server.fetchRange(input, init);
+
+    await expect(run(fetchRange, store)).rejects.toThrow(/range/iv);
+    await expect(store.readOffsets(URL_UNDER_TEST)).resolves.toEqual([0]);
+
+    const retry = rangeServer(body);
+    const blob = await run(retry.fetchRange, store);
+
+    expect(startsOf(retry.calls)).toEqual([4]);
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(body);
+  });
+
   it("stops when told to and keeps what it banked for the next attempt", async () => {
     const body = bodyOf(16);
     const first = rangeServer(body);
@@ -306,7 +336,15 @@ describe("downloadResumable", () => {
   });
 
   it("refuses a range response with no total size", async () => {
-    await expect(run(totalless, memoryChunks())).rejects.toThrow(/without a total size/v);
+    await expect(run(totalless, memoryChunks())).rejects.toThrow(/invalid Content-Range/v);
+  });
+
+  it("rejects an impossible zero-byte probe before writing the manifest", async () => {
+    const store = memoryChunks();
+    const { fetchRange } = rangeServer(bodyOf(0));
+
+    await expect(run(fetchRange, store)).rejects.toThrow(/invalid Content-Range/v);
+    await expect(store.readManifest(URL_UNDER_TEST)).resolves.toBeUndefined();
   });
 
   it("stops rather than spinning when a chunk comes back empty", async () => {

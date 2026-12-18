@@ -15,7 +15,7 @@ type DownloadOptions = {
   store: ChunkStore;
 };
 
-const CONTENT_RANGE = /^bytes \d+-\d+\/(?<total>\d+)$/v;
+const PROBE_RANGE = /^bytes 0-0\/(?<total>[1-9]\d*)$/v;
 const DEFAULT_CONCURRENCY = 6;
 
 const rangeHeader = (start: number, endInclusive: number) => ({
@@ -35,10 +35,10 @@ const probe = async (
     );
   }
 
-  const total = CONTENT_RANGE.exec(response.headers.get("content-range") ?? "")?.groups?.total;
+  const total = PROBE_RANGE.exec(response.headers.get("content-range") ?? "")?.groups?.total;
 
   if (total === undefined) {
-    throw new Error(`${url} returned a range without a total size`);
+    throw new Error(`${url} returned an invalid Content-Range for the size probe`);
   }
 
   return { etag: response.headers.get("etag") ?? url, total: Number(total) };
@@ -100,8 +100,11 @@ const downloadResumable = async (url: string, options: DownloadOptions): Promise
   onProgress(loaded, total);
 
   const bank = async (start: number) => {
+    const size = spanOf(layout, start);
+    const end = start + size - 1;
+
     const response = await fetchRange(url, {
-      headers: rangeHeader(start, start + spanOf(layout, start) - 1),
+      headers: rangeHeader(start, end),
       signal,
     });
 
@@ -115,6 +118,16 @@ const downloadResumable = async (url: string, options: DownloadOptions): Promise
 
     if (bytes.byteLength === 0) {
       throw new Error(`${url} returned an empty chunk at byte ${String(start)}`);
+    }
+
+    const expected = `bytes ${String(start)}-${String(end)}/${String(total)}`;
+
+    if (
+      bytes.byteLength !== size ||
+      response.headers.get("content-range") !== expected ||
+      (response.headers.get("etag") ?? url) !== etag
+    ) {
+      throw new Error(`${url} returned a mismatched range for ${expected}`);
     }
 
     await store.append(url, start, bytes);

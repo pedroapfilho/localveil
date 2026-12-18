@@ -30,6 +30,21 @@ const file = (name: string, type: string, content = "Hi Ana!") =>
   new File([content], name, { type });
 
 describe("the text redactors", () => {
+  it.each(["name", "password"])(
+    "keeps a %s field and its repeat inside a definition",
+    async (key) => {
+      const result = await redactFile({
+        detect: detecting([]),
+        file: file("data.json", "application/json", `{"note":"(“Ada”)","${key}":"Ada"}`),
+        onProgress: noProgress,
+        redactor: TEXT_REDACTORS.json,
+      });
+
+      await expect(result.blob.text()).resolves.toBe(`{"note":"(“███”)","${key}":"███"}`);
+      expect(result.redactionCount).toBe(2);
+    },
+  );
+
   it.each([
     [
       "csv",
